@@ -143,7 +143,7 @@ export function PublicCartExperience({
   const [shareMessage, setShareMessage] = useState("");
   const [sharedUrl, setSharedUrl] = useState("");
   const [customer, setCustomer] = useState<CustomerForm>(() =>
-    viewer && viewer.id !== resellerId
+    viewer && viewer.id !== resellerId && viewer.role !== "ADMIN"
       ? {
           ...blankCustomer,
           documentId: viewer.documentId,
@@ -399,8 +399,14 @@ export function PublicCartExperience({
       }
       setBusy(true);
       try {
+        let saleCartToken = shareToken;
+        if (!saleCartToken) {
+          const shared = await api.post<CartResponse>("/public-carts/share", { resellerId, items: draft(items) });
+          saleCartToken = shared.data.token ?? "";
+        }
+        if (!saleCartToken) throw new Error("No pudimos preparar el carrito para registrar la venta.");
         const response = await api.post<SaleResponse>("/sales", {
-          ...(shareToken ? { sharedCartToken: shareToken } : { items: draft(items) }),
+          sharedCartToken: saleCartToken,
           ...(isAdminRegistrar ? { resellerId: attributedResellerId } : {}),
           customer: {
             documentId: normalizeDocumentId(customer.documentId),
