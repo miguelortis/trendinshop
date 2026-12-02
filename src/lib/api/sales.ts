@@ -547,6 +547,7 @@ export async function createSale(request: Request, userId: string, userRole: str
       return errorResponse("El método de pago no es válido.");
     }
     const note = text(body.note).slice(0, 500);
+    await connectMongoDB();
     const requestedOwnerId = text(body.resellerId);
     let saleOwnerId = userId;
     let saleOwnerRole = userRole;
@@ -560,7 +561,6 @@ export async function createSale(request: Request, userId: string, userRole: str
       return errorResponse("No puedes atribuir ventas a otra cuenta.", 403, "FORBIDDEN");
     }
 
-    await connectMongoDB();
     const transactionSession = await mongoose.startSession();
     session = transactionSession;
     let createdSale: unknown = null;
