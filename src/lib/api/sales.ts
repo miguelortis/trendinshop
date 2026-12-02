@@ -211,6 +211,28 @@ function readSaleLines(value: unknown): SaleLineInput[] | null {
   return result;
 }
 
+export async function listSaleResellers(userRole: string) {
+  if (userRole !== "ADMIN") return errorResponse("No tienes permiso para consultar revendedores.", 403, "FORBIDDEN");
+  try {
+    await connectMongoDB();
+    const resellers = await UserModel.find({ role: "RESELLER", isActive: true })
+      .select("_id firstName lastName storeName documentId")
+      .sort({ firstName: 1, lastName: 1 })
+      .lean() as unknown as { _id: mongoose.Types.ObjectId; firstName: string; lastName: string; storeName?: string; documentId?: string }[];
+    return NextResponse.json({
+      ok: true,
+      resellers: resellers.map((reseller) => ({
+        id: String(reseller._id),
+        name: reseller.storeName?.trim() || [reseller.firstName, reseller.lastName].filter(Boolean).join(" "),
+        documentId: reseller.documentId ?? "",
+      })),
+    }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+  } catch (error) {
+    console.error("[SALE_RESELLERS]", error);
+    return errorResponse("No pudimos cargar los revendedores.", 500, "INTERNAL_ERROR");
+  }
+}
+
 export async function getSaleOptions(request: Request, userId: string, userRole: string) {
   try {
     await connectMongoDB();
