@@ -893,7 +893,7 @@ export async function createSale(request: Request, userId: string, userRole: str
           referenceId: String((createdSale as { _id: mongoose.Types.ObjectId })._id),
           performedBy: userId,
         })),
-        { session: transactionSession },
+        { session: transactionSession, ordered: true },
       );
 
       if (initialPaymentCents > 0) {
