@@ -14,6 +14,7 @@ import { ResellerComboModel } from "@/models/ResellerCombo";
 import { SaleModel } from "@/models/Sale";
 import { SalePaymentModel } from "@/models/SalePayment";
 import { ResellerSupplierPaymentModel } from "@/models/ResellerSupplierPayment";
+import { UserModel } from "@/models/User";
 
 type SaleLineInput = { variantId: string; quantity: number; unitPrice?: unknown; lineTotal?: unknown; comboId?: string; comboTitle?: string; comboGroupId?: string };
 type ProductRecord = {
@@ -210,7 +211,29 @@ function readSaleLines(value: unknown): SaleLineInput[] | null {
   return result;
 }
 
-export async function getSaleOptions(userId: string, userRole: string) {
+export async function listSaleResellers(userRole: string) {
+  if (userRole !== "ADMIN") return errorResponse("No tienes permiso para consultar revendedores.", 403, "FORBIDDEN");
+  try {
+    await connectMongoDB();
+    const resellers = await UserModel.find({ role: "RESELLER", isActive: true })
+      .select("_id firstName lastName storeName documentId")
+      .sort({ firstName: 1, lastName: 1 })
+      .lean() as unknown as { _id: mongoose.Types.ObjectId; firstName: string; lastName: string; storeName?: string; documentId?: string }[];
+    return NextResponse.json({
+      ok: true,
+      resellers: resellers.map((reseller) => ({
+        id: String(reseller._id),
+        name: reseller.storeName?.trim() || [reseller.firstName, reseller.lastName].filter(Boolean).join(" "),
+        documentId: reseller.documentId ?? "",
+      })),
+    }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+  } catch (error) {
+    console.error("[SALE_RESELLERS]", error);
+    return errorResponse("No pudimos cargar los revendedores.", 500, "INTERNAL_ERROR");
+  }
+}
+
+export async function getSaleOptions(request: Request, userId: string, userRole: string) {
   try {
     await connectMongoDB();
 
@@ -221,11 +244,21 @@ export async function getSaleOptions(userId: string, userRole: string) {
       return errorResponse("No tienes permiso para registrar ventas.", 403, "FORBIDDEN");
     }
 
-    catalogItems = await ResellerCatalogItemModel.find({ resellerId: userId, isActive: true })
+    const requestedResellerId = text(new URL(request.url).searchParams.get("resellerId"));
+    let pricingOwnerId = userId;
+    let pricingOwnerRole = userRole;
+    if (userRole === "ADMIN" && requestedResellerId) {
+      if (!mongoose.isValidObjectId(requestedResellerId)) return errorResponse("El revendedor seleccionado no es válido.", 400, "INVALID_RESELLER_ID");
+      const reseller = await UserModel.findOne({ _id: requestedResellerId, role: "RESELLER", isActive: true }).select("_id").lean();
+      if (!reseller) return errorResponse("El revendedor seleccionado no está activo.", 404, "RESELLER_NOT_FOUND");
+      pricingOwnerId = requestedResellerId;
+      pricingOwnerRole = "RESELLER";
+    }
+    catalogItems = await ResellerCatalogItemModel.find({ resellerId: pricingOwnerId, isActive: true })
       .select("productId sellingPrice isActive variantPrices")
       .lean() as unknown as CatalogPriceRecord[];
 
-    if (userRole === "RESELLER") {
+    if (pricingOwnerRole === "RESELLER") {
       productIds = catalogItems.map((item) => item.productId);
     } else {
       productIds = await ProductModel.find({ isActive: true }).distinct("_id");
@@ -253,7 +286,7 @@ export async function getSaleOptions(userId: string, userRole: string) {
       const product = productsById.get(productId);
       if (!product || variant.stock <= 0) return [];
       const catalogItem = catalogByProductId.get(productId);
-      if (userRole === "RESELLER" && !catalogItem) return [];
+      if (pricingOwnerRole === "RESELLER" && !catalogItem) return [];
 
       return [{
         variantId: String(variant._id),
@@ -267,7 +300,7 @@ export async function getSaleOptions(userId: string, userRole: string) {
         defaultUnitPrice: catalogItem
           ? (catalogItem.variantPrices?.find((price) => String(price.variantId) === String(variant._id))?.sellingPrice ?? catalogItem.sellingPrice)
           : (variant.wholesalePrice ?? product.wholesalePrice),
-        canEditPrice: userRole === "ADMIN",
+        canEditPrice: pricingOwnerRole === "ADMIN",
       }];
     });
 
@@ -375,7 +408,10 @@ export async function cancelSale(request: Request, saleId: string, userId: strin
     session = transactionSession;
     let cancelled: Record<string, unknown> | null = null;
     await transactionSession.withTransaction(async () => {
-      const sale = await SaleModel.findOne({ _id: saleId, ownerId: userId, isActive: true })
+      const saleFilter = userRole === "ADMIN"
+        ? { _id: saleId, isActive: true }
+        : { _id: saleId, ownerId: userId, isActive: true };
+      const sale = await SaleModel.findOne(saleFilter)
         .session(transactionSession).exec();
       if (!sale) fail("No encontramos una venta activa de tu cuenta.", 404, "SALE_NOT_FOUND");
       if (sale.saleStatus === "CANCELLED") fail("Esta venta ya está anulada.", 409, "SALE_ALREADY_CANCELLED");
@@ -482,7 +518,8 @@ export async function createSale(request: Request, userId: string, userRole: str
       address: text(customerBody.address),
     };
     const customerDataConsent = body.customerDataConsent === true;
-    if (sharedCartToken) {
+    const hasSubmittedCustomer = Boolean(submittedCustomer.documentId || submittedCustomer.firstName || submittedCustomer.lastName || submittedCustomer.phone);
+    if (sharedCartToken || hasSubmittedCustomer) {
       if (!customerDataConsent) {
         return errorResponse("Confirma que tienes autorización del cliente para guardar sus datos.", 400, "CUSTOMER_DATA_CONSENT_REQUIRED");
       }
@@ -495,7 +532,7 @@ export async function createSale(request: Request, userId: string, userRole: str
       if (submittedCustomer.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(submittedCustomer.email)) {
         return errorResponse("El correo electrónico del cliente no es válido.");
       }
-      if (customerId) return errorResponse("No combines un cliente guardado con un carrito compartido.");
+      if (customerId) return errorResponse("No combines un cliente guardado con datos manuales del cliente.");
     }
     if (customerId && !mongoose.isValidObjectId(customerId)) {
       return errorResponse("El cliente seleccionado no es válido.", 400, "INVALID_CUSTOMER_ID");
@@ -513,8 +550,20 @@ export async function createSale(request: Request, userId: string, userRole: str
       return errorResponse("El método de pago no es válido.");
     }
     const note = text(body.note).slice(0, 500);
-
     await connectMongoDB();
+    const requestedOwnerId = text(body.resellerId);
+    let saleOwnerId = userId;
+    let saleOwnerRole = userRole;
+    if (userRole === "ADMIN" && requestedOwnerId) {
+      if (!mongoose.isValidObjectId(requestedOwnerId)) return errorResponse("El revendedor seleccionado no es válido.", 400, "INVALID_RESELLER_ID");
+      const reseller = await UserModel.findOne({ _id: requestedOwnerId, role: "RESELLER", isActive: true }).select("_id").lean();
+      if (!reseller) return errorResponse("El revendedor seleccionado no está activo.", 404, "RESELLER_NOT_FOUND");
+      saleOwnerId = requestedOwnerId;
+      saleOwnerRole = "RESELLER";
+    } else if (userRole === "RESELLER" && requestedOwnerId && requestedOwnerId !== userId) {
+      return errorResponse("No puedes atribuir ventas a otra cuenta.", 403, "FORBIDDEN");
+    }
+
     const transactionSession = await mongoose.startSession();
     session = transactionSession;
     let createdSale: unknown = null;
@@ -529,12 +578,19 @@ export async function createSale(request: Request, userId: string, userRole: str
       if (sharedCartToken) {
         sharedCart = await PublicCartShareModel.findOne({
           token: sharedCartToken,
-          resellerId: userId,
           isActive: true,
           expiresAt: { $gt: new Date() },
         }).session(transactionSession).exec() as unknown as SharedCartSource | null;
-        if (!sharedCart) {
-          fail("Este carrito ya se utilizó, caducó o no pertenece a tu tienda.", 404, "SHARED_CART_NOT_AVAILABLE");
+        if (!sharedCart) fail("Este carrito ya se utilizó o caducó.", 404, "SHARED_CART_NOT_AVAILABLE");
+        const originalResellerId = String((sharedCart as any).resellerId);
+        if (userRole === "RESELLER" && originalResellerId !== userId) {
+          fail("Este carrito no pertenece a tu catálogo.", 403, "SHARED_CART_OWNER_MISMATCH");
+        }
+        if (userRole === "ADMIN" && !requestedOwnerId) {
+          const originalReseller = await UserModel.findOne({ _id: originalResellerId, role: "RESELLER", isActive: true }).select("_id").session(transactionSession).lean();
+          if (!originalReseller) fail("El revendedor que compartió el carrito ya no está activo.", 409, "RESELLER_NOT_FOUND");
+          saleOwnerId = originalResellerId;
+          saleOwnerRole = "RESELLER";
         }
         const rawSharedLines = sharedCart.items.flatMap((item: any, index: number) => {
           if (item.kind === "COMBO") return expandComboSnapshot(item, String(sharedCartToken) + ":" + index);
@@ -575,9 +631,9 @@ export async function createSale(request: Request, userId: string, userRole: str
       }
 
       let customer: CustomerRecord | null = null;
-      if (sharedCartToken) {
+      if (hasSubmittedCustomer) {
         const savedCustomer = await CustomerModel.findOne({
-          ownerId: userId,
+          ownerId: saleOwnerId,
           documentId: submittedCustomer.documentId,
         }).session(transactionSession).exec();
         if (savedCustomer) {
@@ -593,7 +649,7 @@ export async function createSale(request: Request, userId: string, userRole: str
           customer = savedCustomer.toObject() as unknown as CustomerRecord;
         } else {
           const [createdCustomer] = await CustomerModel.create([{
-            ownerId: userId,
+            ownerId: saleOwnerId,
             ...submittedCustomer,
             dataProcessingConsent: true,
             dataProcessingConsentAt: new Date(),
@@ -633,7 +689,7 @@ export async function createSale(request: Request, userId: string, userRole: str
       } else if (customerId) {
         customer = await CustomerModel.findOne({
           _id: customerId,
-          ownerId: userId,
+          ownerId: saleOwnerId,
           isActive: true,
         }).session(transactionSession).lean() as unknown as CustomerRecord | null;
         if (!customer) fail("No encontramos al cliente seleccionado en tu directorio.", 404, "CUSTOMER_NOT_FOUND");
@@ -665,7 +721,7 @@ export async function createSale(request: Request, userId: string, userRole: str
       if (comboIds.length) {
         const activeCombos = await ResellerComboModel.find({
           _id: { $in: comboIds },
-          resellerId: userId,
+          resellerId: saleOwnerId,
           isActive: true,
         }).session(transactionSession).select("_id").lean();
         if (activeCombos.length !== comboIds.length) {
@@ -676,7 +732,7 @@ export async function createSale(request: Request, userId: string, userRole: str
       const productById = new Map<string, ProductRecord>();
       for (const product of products) productById.set(String(product._id), product);
       const resellerCatalogItems = await ResellerCatalogItemModel.find({
-        resellerId: userId,
+        resellerId: saleOwnerId,
         productId: { $in: productIds },
         isActive: true,
       }).session(transactionSession).lean() as unknown as CatalogPriceRecord[];
@@ -689,7 +745,7 @@ export async function createSale(request: Request, userId: string, userRole: str
         const product = productById.get(String(variant.productId));
         if (!product) fail("Uno de los productos ya no está disponible.", 409, "PRODUCT_UNAVAILABLE");
         const catalogItem = catalogByProductId.get(String(product._id));
-        if (userRole === "RESELLER" && !catalogItem && !line.comboId) {
+        if (saleOwnerRole === "RESELLER" && !catalogItem && !line.comboId) {
           fail("Añade primero cada producto a tu catálogo personal.", 403, "PRODUCT_NOT_IN_CATALOG");
         }
 
@@ -699,22 +755,22 @@ export async function createSale(request: Request, userId: string, userRole: str
         const sourceOrderPrice = sourceOrderPriceByVariant.get(line.variantId);
         const sharedCartPrice = sharedCartPriceByVariant.get(line.variantId);
         const currentCatalogPrice = sharedCartPrice !== undefined && catalogItem ? defaultPrice : undefined;
-        const unitPrice = line.comboId
-          ? parsePrice(line.unitPrice)
-          : sourceOrderPrice !== undefined
-            ? parsePrice(sourceOrderPrice)
-            : currentCatalogPrice !== undefined
-              ? parsePrice(currentCatalogPrice)
-              : sharedCartPrice !== undefined
-                ? parsePrice(sharedCartPrice)
-                : userRole === "RESELLER" && catalogItem
-                  ? parsePrice(defaultPrice)
+        const unitPrice = saleOwnerRole === "RESELLER"
+          ? (line.comboId ? parsePrice(line.unitPrice) : catalogItem ? parsePrice(defaultPrice) : null)
+          : line.comboId
+            ? parsePrice(line.unitPrice)
+            : sourceOrderPrice !== undefined
+              ? parsePrice(sourceOrderPrice)
+              : currentCatalogPrice !== undefined
+                ? parsePrice(currentCatalogPrice)
+                : sharedCartPrice !== undefined
+                  ? parsePrice(sharedCartPrice)
                   : (line.unitPrice === undefined || line.unitPrice === null || line.unitPrice === ""
                       ? parsePrice(defaultPrice)
                       : parsePrice(line.unitPrice));
         if (unitPrice === null) fail("El precio de venta debe ser mayor que cero.", 400, "INVALID_PRICE");
 
-        const unitCost = userRole === "ADMIN"
+        const unitCost = saleOwnerRole === "ADMIN"
           ? (variant.purchasePrice ?? product.purchasePrice)
           : (variant.wholesalePrice ?? product.wholesalePrice);
         const unitCostCents = toCents(Number(unitCost));
@@ -767,7 +823,7 @@ export async function createSale(request: Request, userId: string, userRole: str
       const balanceDue = fromCents(subtotalCents - initialPaymentCents);
       const created = await SaleModel.create([{
         saleNumber,
-        ownerId: userId,
+        ownerId: saleOwnerId,
         customerId: customer?._id ?? (customerId || null),
         customerSnapshot: customer
           ? {
@@ -806,18 +862,18 @@ export async function createSale(request: Request, userId: string, userRole: str
           lineCostTotal: item.lineCostTotal,
           lineProfit: item.lineProfit,
           supplierAmountPaid: 0,
-          supplierBalanceDue: userRole === "RESELLER" ? item.lineCostTotal : 0,
+          supplierBalanceDue: saleOwnerRole === "RESELLER" ? item.lineCostTotal : 0,
         })),
         subtotal,
         total: subtotal,
         totalCost: fromCents(totalCostCents),
         grossProfit: fromCents(grossProfitCents),
-        ownerRole: userRole,
-        supplierAmountDue: userRole === "RESELLER" ? fromCents(totalCostCents) : 0,
+        ownerRole: saleOwnerRole,
+        supplierAmountDue: saleOwnerRole === "RESELLER" ? fromCents(totalCostCents) : 0,
         supplierAmountPaid: 0,
-        supplierBalanceDue: userRole === "RESELLER" ? fromCents(totalCostCents) : 0,
+        supplierBalanceDue: saleOwnerRole === "RESELLER" ? fromCents(totalCostCents) : 0,
         supplierPaymentStatus:
-          userRole !== "RESELLER" || totalCostCents === 0 ? "PAID" : "UNPAID",
+          saleOwnerRole !== "RESELLER" || totalCostCents === 0 ? "PAID" : "UNPAID",
         amountPaid,
         balanceDue,
         paymentStatus: balanceDue <= 0 ? "PAID" : amountPaid > 0 ? "PARTIAL" : "UNPAID",
@@ -843,7 +899,7 @@ export async function createSale(request: Request, userId: string, userRole: str
       if (initialPaymentCents > 0) {
         await SalePaymentModel.create([{
           saleId: (createdSale as { _id: unknown })._id,
-          ownerId: userId,
+          ownerId: saleOwnerId,
           amount: amountPaid,
           method: paymentMethod,
           note: note ? "Pago inicial. " + note : "Pago inicial de la venta",

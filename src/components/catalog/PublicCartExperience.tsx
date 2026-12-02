@@ -143,7 +143,7 @@ export function PublicCartExperience({
   const [shareMessage, setShareMessage] = useState("");
   const [sharedUrl, setSharedUrl] = useState("");
   const [customer, setCustomer] = useState<CustomerForm>(() =>
-    viewer && viewer.id !== resellerId
+    viewer && viewer.id !== resellerId && viewer.role !== "ADMIN"
       ? {
           ...blankCustomer,
           documentId: viewer.documentId,
@@ -154,6 +154,8 @@ export function PublicCartExperience({
         }
       : blankCustomer,
   );
+  const [attributedResellerId, setAttributedResellerId] = useState(resellerId);
+  const [availableResellers, setAvailableResellers] = useState<{ id: string; name: string; documentId: string }[]>([]);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupState, setLookupState] = useState<"idle" | "checking" | "found" | "not-found" | "error">("idle");
   const [lookedUpDocumentId, setLookedUpDocumentId] = useState("");
@@ -166,8 +168,9 @@ export function PublicCartExperience({
     total: number;
   } | null>(null);
 
-  const isSellerView = Boolean(viewer && viewer.id === resellerId && shareToken);
-  const isBuyerView = Boolean(viewer && viewer.id !== resellerId);
+  const isAdminRegistrar = viewer?.role === "ADMIN";
+  const isSellerView = Boolean(viewer && (viewer.id === resellerId || isAdminRegistrar));
+  const isBuyerView = Boolean(viewer && viewer.id !== resellerId && !isAdminRegistrar);
   const subtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
   const hasUnavailable = items.some((item) => !item.available || item.stock < item.quantity);
   const lookupComplete = (lookupState === "found" || lookupState === "not-found") &&
@@ -229,8 +232,28 @@ export function PublicCartExperience({
     };
   }, [resellerId, shareToken, refreshCart]);
 
+  useEffect(() => {
+    if (!isAdminRegistrar) return;
+    let active = true;
+    api.get<{ ok: true; resellers: { id: string; name: string; documentId: string }[] }>("/sales/resellers")
+      .then((response) => {
+        if (active) {
+          setAvailableResellers(response.data.resellers);
+          setAttributedResellerId((current) =>
+            response.data.resellers.some((reseller) => reseller.id === current)
+              ? current
+              : response.data.resellers.some((reseller) => reseller.id === resellerId) ? resellerId : "",
+          );
+        }
+      })
+      .catch(() => {
+        if (active) setOrderError("No pudimos cargar la lista de revendedores.");
+      });
+    return () => { active = false; };
+  }, [isAdminRegistrar, resellerId]);
+
   const lookupCustomer = useCallback(async (documentId: string) => {
-    if (!documentId || !isSellerView) return;
+    if (!documentId || !isSellerView || isAdminRegistrar) return;
     setLookupLoading(true);
     setLookupState("checking");
     setLookupMessage("");
@@ -257,7 +280,7 @@ export function PublicCartExperience({
     } finally {
       setLookupLoading(false);
     }
-  }, [isSellerView]);
+  }, [isSellerView, isAdminRegistrar]);
 
   useEffect(() => {
     if (!isSellerView) return;
@@ -365,11 +388,11 @@ export function PublicCartExperience({
       return;
     }
     if (isSellerView) {
-      if (!shareToken) {
+      if (!shareToken && !isAdminRegistrar && viewer?.id !== resellerId) {
         setOrderError("Abre el enlace compartido para registrar esta compra.");
         return;
       }
-      if (!lookupComplete) {
+      if (!isAdminRegistrar && !lookupComplete) {
         setOrderError("Introduce la cédula y espera a que termine la búsqueda en tu directorio.");
         return;
       }
@@ -383,8 +406,15 @@ export function PublicCartExperience({
       }
       setBusy(true);
       try {
+        let saleCartToken = shareToken;
+        if (!saleCartToken) {
+          const shared = await api.post<CartResponse>("/public-carts/share", { resellerId, items: draft(items) });
+          saleCartToken = shared.data.token ?? "";
+        }
+        if (!saleCartToken) throw new Error("No pudimos preparar el carrito para registrar la venta.");
         const response = await api.post<SaleResponse>("/sales", {
-          sharedCartToken: shareToken,
+          sharedCartToken: saleCartToken,
+          ...(isAdminRegistrar ? { resellerId: attributedResellerId } : {}),
           customer: {
             documentId: normalizeDocumentId(customer.documentId),
             firstName: customer.firstName,
@@ -565,8 +595,34 @@ export function PublicCartExperience({
               {isSellerView ? (
                 <>
                   <div className="public-cart-panel-heading"><div><span className="panel-kicker">Venta asistida</span><h2>Registrar compra del cliente</h2></div></div>
-                  <p className="public-cart-checkout-hint">El enlace de tu tienda llegó a tu cuenta. Completa o recupera los datos del cliente y registra la venta desde aquí.</p>
+                  <p className="public-cart-checkout-hint">{isAdminRegistrar ? "Registra esta compra a nombre de un revendedor. Se aplicarán sus precios y se calcularán sus saldos." : shareToken ? "El enlace de tu tienda llegó a tu cuenta. Completa o recupera los datos del cliente y registra la venta desde aquí." : "Completa los datos del cliente y registra la venta desde tu carrito."}</p>
                   <form className="public-cart-customer-form" onSubmit={handleSubmit}>
+                    {isAdminRegistrar ? (
+                      <label className="public-order-field">
+                        <span>Registrar venta a nombre de *</span>
+                        <select required value={attributedResellerId} onChange={async (event) => {
+                          const nextResellerId = event.target.value;
+                          setAttributedResellerId(nextResellerId);
+                          if (!nextResellerId || !items.length) return;
+                          setBusy(true);
+                          setOrderError("");
+                          try {
+                            const response = await api.post<CartResponse>("/public-carts/validate", {
+                              resellerId: nextResellerId,
+                              items: draft(items),
+                            });
+                            setItems(response.data.items);
+                          } catch (error) {
+                            setOrderError(messageFrom(error, "No pudimos validar los precios y la disponibilidad de ese revendedor."));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }} disabled={busy}>
+                          <option value="">Selecciona un revendedor</option>
+                          {availableResellers.map((reseller) => <option key={reseller.id} value={reseller.id}>{reseller.name}{reseller.documentId ? " — " + reseller.documentId : ""}</option>)}
+                        </select>
+                      </label>
+                    ) : null}
                     <label className="public-order-field">
                       <span>Cédula del cliente *</span>
                       <input
@@ -581,7 +637,7 @@ export function PublicCartExperience({
                     </label>
                     {lookupLoading ? <p className="public-cart-lookup-note" role="status"><LoaderCircle size={14} className="public-order-spinner" /> Buscando en tu directorio...</p> : null}
                     {lookupMessage ? <p className={"public-cart-lookup-note" + (lookupState === "found" ? " success" : "")} role="status">{lookupMessage}</p> : null}
-                    {lookupState === "found" || lookupState === "not-found" ? (
+                    {isAdminRegistrar || lookupState === "found" || lookupState === "not-found" ? (
                       <>
                         <div className="public-order-form-grid">
                           <label className="public-order-field">
@@ -618,7 +674,7 @@ export function PublicCartExperience({
                           <div className="public-cart-checkout-grand-total"><span>Total de la venta</span><strong>{money(subtotal)}</strong></div>
                         </div>
                         {orderError ? <p className="public-cart-error" role="alert">{orderError}</p> : null}
-                        <button className="public-order-submit" type="submit" disabled={busy || lookupLoading || !lookupComplete || !acceptCustomerData || hasUnavailable}>
+                        <button className="public-order-submit" type="submit" disabled={busy || lookupLoading || (!isAdminRegistrar && !lookupComplete) || !acceptCustomerData || hasUnavailable || (isAdminRegistrar && !attributedResellerId)}>
                           {busy ? <LoaderCircle className="public-order-spinner" size={17} /> : <ClipboardList size={17} />}
                           {busy ? "Registrando venta..." : "Registrar compra"}
                         </button>

@@ -23,6 +23,8 @@ type SaleOption = {
 type Customer = { _id: string; documentId: string; firstName: string; lastName: string; phone: string };
 type OptionsResponse = { ok: true; items: SaleOption[] };
 type CustomersResponse = { ok: true; customers: Customer[] };
+type Reseller = { id: string; name: string; documentId: string };
+type ResellersResponse = { ok: true; resellers: Reseller[] };
 type DraftLine = { id: number; variantId: string; quantity: string; unitPrice: string };
 type CreateSalePayload = {
   customerId?: string;
@@ -30,6 +32,7 @@ type CreateSalePayload = {
   initialPayment: number;
   paymentMethod: string;
   note: string;
+  resellerId?: string;
 };
 
 function money(value: number) {
@@ -51,6 +54,7 @@ export default function NewSalePage() {
   const { data: user, isLoading: userLoading } = useCurrentUser();
   const isAdmin = user?.role === "ADMIN";
   const [customerId, setCustomerId] = useState("");
+  const [resellerId, setResellerId] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([{ id: 1, variantId: "", quantity: "1", unitPrice: "" }]);
   const [nextLineId, setNextLineId] = useState(2);
   const [initialPayment, setInitialPayment] = useState("0");
@@ -59,9 +63,14 @@ export default function NewSalePage() {
   const [formError, setFormError] = useState("");
 
   const options = useQuery({
-    queryKey: ["sale-options", user?.role],
+    queryKey: ["sale-options", user?.role, resellerId],
     enabled: !!user && (user.role === "ADMIN" || user.role === "RESELLER"),
-    queryFn: async () => (await api.get<OptionsResponse>("/sales/options")).data.items,
+    queryFn: async () => (await api.get<OptionsResponse>("/sales/options", { params: resellerId ? { resellerId } : undefined })).data.items,
+  });
+  const resellers = useQuery({
+    queryKey: ["sale-resellers"],
+    enabled: isAdmin,
+    queryFn: async () => (await api.get<ResellersResponse>("/sales/resellers")).data.resellers,
   });
   const customers = useQuery({
     queryKey: ["customers"],
@@ -72,7 +81,7 @@ export default function NewSalePage() {
   const selectedLines = useMemo(() => lines.map((line) => {
     const option = options.data?.find((item) => item.variantId === line.variantId);
     const qty = Number(line.quantity);
-    const unitPrice = isAdmin ? Number(line.unitPrice) : option?.defaultUnitPrice ?? 0;
+    const unitPrice = isAdmin && !resellerId ? Number(line.unitPrice) : option?.defaultUnitPrice ?? 0;
     return {
       ...line,
       option,
@@ -80,7 +89,7 @@ export default function NewSalePage() {
       unitPrice: Number.isFinite(unitPrice) && unitPrice > 0 ? unitPrice : 0,
       lineTotal: Number.isInteger(qty) && qty > 0 && Number.isFinite(unitPrice) && unitPrice > 0 ? qty * unitPrice : 0,
     };
-  }), [lines, options.data, isAdmin]);
+  }), [lines, options.data, isAdmin, resellerId]);
 
   const total = selectedLines.reduce((sum, line) => sum + line.lineTotal, 0);
   const paymentValue = Number(initialPayment);
@@ -141,6 +150,7 @@ export default function NewSalePage() {
       initialPayment: paymentValue,
       paymentMethod,
       note: note.trim(),
+      resellerId: resellerId || undefined,
     });
   }
 
@@ -184,6 +194,20 @@ export default function NewSalePage() {
               <div className="panel-header">
                 <div><span className="panel-kicker">Paso 1</span><h2>Cliente</h2></div>
               </div>
+              {isAdmin ? (
+                <label className="field">
+                  <span>Atribuir esta venta a un revendedor (opcional)</span>
+                  <select value={resellerId} onChange={(event) => {
+                    setResellerId(event.target.value);
+                    setLines([{ id: 1, variantId: "", quantity: "1", unitPrice: "" }]);
+                    setNextLineId(2);
+                  }}>
+                    <option value="">Venta propia del administrador</option>
+                    {(resellers.data ?? []).map((reseller) => <option key={reseller.id} value={reseller.id}>{reseller.name}{reseller.documentId ? " — " + reseller.documentId : ""}</option>)}
+                  </select>
+                  {resellerId ? <small>Se usarán los precios de su catálogo y se calculará la deuda mayorista.</small> : null}
+                </label>
+              ) : null}
               <label className="field">
                 <span>Seleccionar cliente (opcional)</span>
                 <select value={customerId} onChange={(event) => setCustomerId(event.target.value)}>
@@ -238,8 +262,8 @@ export default function NewSalePage() {
                         <input type="number" min="1" max={line.option?.stock ?? undefined} step="1" required value={line.quantity} onChange={(event) => updateLine(line.id, { quantity: event.target.value })} />
                       </label>
                       <label className="field sale-price-field">
-                        <span>{isAdmin ? "Precio unitario (USD) *" : "Tu precio unitario"}</span>
-                        <input type="number" min="0.01" step="0.01" inputMode="decimal" required readOnly={!isAdmin} value={isAdmin ? line.unitPrice : line.option ? String(line.option.defaultUnitPrice) : ""} onChange={(event) => updateLine(line.id, { unitPrice: event.target.value })} />
+                        <span>{isAdmin && !resellerId ? "Precio unitario (USD) *" : resellerId ? "Precio configurado por el revendedor" : "Tu precio unitario"}</span>
+                        <input type="number" min="0.01" step="0.01" inputMode="decimal" required readOnly={!isAdmin || Boolean(resellerId)} value={isAdmin && !resellerId ? line.unitPrice : line.option ? String(line.option.defaultUnitPrice) : ""} onChange={(event) => updateLine(line.id, { unitPrice: event.target.value })} />
                       </label>
                       <div className="sale-line-total"><span>Importe</span><strong>{money(line.lineTotal)}</strong></div>
                     </div>
