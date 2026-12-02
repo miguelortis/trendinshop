@@ -237,13 +237,20 @@ export function PublicCartExperience({
     let active = true;
     api.get<{ ok: true; resellers: { id: string; name: string; documentId: string }[] }>("/sales/resellers")
       .then((response) => {
-        if (active) setAvailableResellers(response.data.resellers);
+        if (active) {
+          setAvailableResellers(response.data.resellers);
+          setAttributedResellerId((current) =>
+            response.data.resellers.some((reseller) => reseller.id === current)
+              ? current
+              : response.data.resellers.some((reseller) => reseller.id === resellerId) ? resellerId : "",
+          );
+        }
       })
       .catch(() => {
         if (active) setOrderError("No pudimos cargar la lista de revendedores.");
       });
     return () => { active = false; };
-  }, [isAdminRegistrar]);
+  }, [isAdminRegistrar, resellerId]);
 
   const lookupCustomer = useCallback(async (documentId: string) => {
     if (!documentId || !isSellerView || isAdminRegistrar) return;
