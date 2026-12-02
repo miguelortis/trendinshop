@@ -154,6 +154,8 @@ export function PublicCartExperience({
         }
       : blankCustomer,
   );
+  const [attributedResellerId, setAttributedResellerId] = useState(resellerId);
+  const [availableResellers, setAvailableResellers] = useState<{ id: string; name: string; documentId: string }[]>([]);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupState, setLookupState] = useState<"idle" | "checking" | "found" | "not-found" | "error">("idle");
   const [lookedUpDocumentId, setLookedUpDocumentId] = useState("");
@@ -166,8 +168,9 @@ export function PublicCartExperience({
     total: number;
   } | null>(null);
 
-  const isSellerView = Boolean(viewer && viewer.id === resellerId && shareToken);
-  const isBuyerView = Boolean(viewer && viewer.id !== resellerId);
+  const isAdminRegistrar = viewer?.role === "ADMIN";
+  const isSellerView = Boolean(viewer && (viewer.id === resellerId || isAdminRegistrar));
+  const isBuyerView = Boolean(viewer && viewer.id !== resellerId && !isAdminRegistrar);
   const subtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
   const hasUnavailable = items.some((item) => !item.available || item.stock < item.quantity);
   const lookupComplete = (lookupState === "found" || lookupState === "not-found") &&
@@ -230,7 +233,7 @@ export function PublicCartExperience({
   }, [resellerId, shareToken, refreshCart]);
 
   const lookupCustomer = useCallback(async (documentId: string) => {
-    if (!documentId || !isSellerView) return;
+    if (!documentId || !isSellerView || isAdminRegistrar) return;
     setLookupLoading(true);
     setLookupState("checking");
     setLookupMessage("");
@@ -257,7 +260,7 @@ export function PublicCartExperience({
     } finally {
       setLookupLoading(false);
     }
-  }, [isSellerView]);
+  }, [isSellerView, isAdminRegistrar]);
 
   useEffect(() => {
     if (!isSellerView) return;
@@ -365,11 +368,11 @@ export function PublicCartExperience({
       return;
     }
     if (isSellerView) {
-      if (!shareToken) {
+      if (!shareToken && !isAdminRegistrar && viewer?.id !== resellerId) {
         setOrderError("Abre el enlace compartido para registrar esta compra.");
         return;
       }
-      if (!lookupComplete) {
+      if (!isAdminRegistrar && !lookupComplete) {
         setOrderError("Introduce la cédula y espera a que termine la búsqueda en tu directorio.");
         return;
       }
@@ -384,7 +387,8 @@ export function PublicCartExperience({
       setBusy(true);
       try {
         const response = await api.post<SaleResponse>("/sales", {
-          sharedCartToken: shareToken,
+          ...(shareToken ? { sharedCartToken: shareToken } : { items: draft(items) }),
+          ...(isAdminRegistrar ? { resellerId: attributedResellerId } : {}),
           customer: {
             documentId: normalizeDocumentId(customer.documentId),
             firstName: customer.firstName,
