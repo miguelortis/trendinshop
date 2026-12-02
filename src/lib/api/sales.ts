@@ -14,6 +14,7 @@ import { ResellerComboModel } from "@/models/ResellerCombo";
 import { SaleModel } from "@/models/Sale";
 import { SalePaymentModel } from "@/models/SalePayment";
 import { ResellerSupplierPaymentModel } from "@/models/ResellerSupplierPayment";
+import { UserModel } from "@/models/User";
 
 type SaleLineInput = { variantId: string; quantity: number; unitPrice?: unknown; lineTotal?: unknown; comboId?: string; comboTitle?: string; comboGroupId?: string };
 type ProductRecord = {
@@ -210,7 +211,7 @@ function readSaleLines(value: unknown): SaleLineInput[] | null {
   return result;
 }
 
-export async function getSaleOptions(userId: string, userRole: string) {
+export async function getSaleOptions(request: Request, userId: string, userRole: string) {
   try {
     await connectMongoDB();
 
@@ -221,11 +222,21 @@ export async function getSaleOptions(userId: string, userRole: string) {
       return errorResponse("No tienes permiso para registrar ventas.", 403, "FORBIDDEN");
     }
 
-    catalogItems = await ResellerCatalogItemModel.find({ resellerId: userId, isActive: true })
+    const requestedResellerId = text(new URL(request.url).searchParams.get("resellerId"));
+    let pricingOwnerId = userId;
+    let pricingOwnerRole = userRole;
+    if (userRole === "ADMIN" && requestedResellerId) {
+      if (!mongoose.isValidObjectId(requestedResellerId)) return errorResponse("El revendedor seleccionado no es válido.", 400, "INVALID_RESELLER_ID");
+      const reseller = await UserModel.findOne({ _id: requestedResellerId, role: "RESELLER", isActive: true }).select("_id").lean();
+      if (!reseller) return errorResponse("El revendedor seleccionado no está activo.", 404, "RESELLER_NOT_FOUND");
+      pricingOwnerId = requestedResellerId;
+      pricingOwnerRole = "RESELLER";
+    }
+    catalogItems = await ResellerCatalogItemModel.find({ resellerId: pricingOwnerId, isActive: true })
       .select("productId sellingPrice isActive variantPrices")
       .lean() as unknown as CatalogPriceRecord[];
 
-    if (userRole === "RESELLER") {
+    if (pricingOwnerRole === "RESELLER") {
       productIds = catalogItems.map((item) => item.productId);
     } else {
       productIds = await ProductModel.find({ isActive: true }).distinct("_id");
@@ -253,7 +264,7 @@ export async function getSaleOptions(userId: string, userRole: string) {
       const product = productsById.get(productId);
       if (!product || variant.stock <= 0) return [];
       const catalogItem = catalogByProductId.get(productId);
-      if (userRole === "RESELLER" && !catalogItem) return [];
+      if (pricingOwnerRole === "RESELLER" && !catalogItem) return [];
 
       return [{
         variantId: String(variant._id),
@@ -267,7 +278,7 @@ export async function getSaleOptions(userId: string, userRole: string) {
         defaultUnitPrice: catalogItem
           ? (catalogItem.variantPrices?.find((price) => String(price.variantId) === String(variant._id))?.sellingPrice ?? catalogItem.sellingPrice)
           : (variant.wholesalePrice ?? product.wholesalePrice),
-        canEditPrice: userRole === "ADMIN",
+        canEditPrice: pricingOwnerRole === "ADMIN",
       }];
     });
 
