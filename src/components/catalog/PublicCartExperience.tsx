@@ -600,7 +600,24 @@ export function PublicCartExperience({
                     {isAdminRegistrar ? (
                       <label className="public-order-field">
                         <span>Registrar venta a nombre de *</span>
-                        <select required value={attributedResellerId} onChange={(event) => setAttributedResellerId(event.target.value)} disabled={busy}>
+                        <select required value={attributedResellerId} onChange={async (event) => {
+                          const nextResellerId = event.target.value;
+                          setAttributedResellerId(nextResellerId);
+                          if (!nextResellerId || !items.length) return;
+                          setBusy(true);
+                          setOrderError("");
+                          try {
+                            const response = await api.post<CartResponse>("/public-carts/validate", {
+                              resellerId: nextResellerId,
+                              items: draft(items),
+                            });
+                            setItems(response.data.items);
+                          } catch (error) {
+                            setOrderError(messageFrom(error, "No pudimos validar los precios y la disponibilidad de ese revendedor."));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }} disabled={busy}>
                           <option value="">Selecciona un revendedor</option>
                           {availableResellers.map((reseller) => <option key={reseller.id} value={reseller.id}>{reseller.name}{reseller.documentId ? " — " + reseller.documentId : ""}</option>)}
                         </select>
