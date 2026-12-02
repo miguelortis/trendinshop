@@ -408,7 +408,10 @@ export async function cancelSale(request: Request, saleId: string, userId: strin
     session = transactionSession;
     let cancelled: Record<string, unknown> | null = null;
     await transactionSession.withTransaction(async () => {
-      const sale = await SaleModel.findOne({ _id: saleId, ownerId: userId, isActive: true })
+      const saleFilter = userRole === "ADMIN"
+        ? { _id: saleId, isActive: true }
+        : { _id: saleId, ownerId: userId, isActive: true };
+      const sale = await SaleModel.findOne(saleFilter)
         .session(transactionSession).exec();
       if (!sale) fail("No encontramos una venta activa de tu cuenta.", 404, "SALE_NOT_FOUND");
       if (sale.saleStatus === "CANCELLED") fail("Esta venta ya está anulada.", 409, "SALE_ALREADY_CANCELLED");
