@@ -232,6 +232,19 @@ export function PublicCartExperience({
     };
   }, [resellerId, shareToken, refreshCart]);
 
+  useEffect(() => {
+    if (!isAdminRegistrar) return;
+    let active = true;
+    api.get<{ ok: true; resellers: { id: string; name: string; documentId: string }[] }>("/sales/resellers")
+      .then((response) => {
+        if (active) setAvailableResellers(response.data.resellers);
+      })
+      .catch(() => {
+        if (active) setOrderError("No pudimos cargar la lista de revendedores.");
+      });
+    return () => { active = false; };
+  }, [isAdminRegistrar]);
+
   const lookupCustomer = useCallback(async (documentId: string) => {
     if (!documentId || !isSellerView || isAdminRegistrar) return;
     setLookupLoading(true);
@@ -569,8 +582,17 @@ export function PublicCartExperience({
               {isSellerView ? (
                 <>
                   <div className="public-cart-panel-heading"><div><span className="panel-kicker">Venta asistida</span><h2>Registrar compra del cliente</h2></div></div>
-                  <p className="public-cart-checkout-hint">El enlace de tu tienda llegó a tu cuenta. Completa o recupera los datos del cliente y registra la venta desde aquí.</p>
+                  <p className="public-cart-checkout-hint">{isAdminRegistrar ? "Registra esta compra a nombre de un revendedor. Se aplicarán sus precios y se calcularán sus saldos." : shareToken ? "El enlace de tu tienda llegó a tu cuenta. Completa o recupera los datos del cliente y registra la venta desde aquí." : "Completa los datos del cliente y registra la venta desde tu carrito."}</p>
                   <form className="public-cart-customer-form" onSubmit={handleSubmit}>
+                    {isAdminRegistrar ? (
+                      <label className="public-order-field">
+                        <span>Registrar venta a nombre de *</span>
+                        <select required value={attributedResellerId} onChange={(event) => setAttributedResellerId(event.target.value)} disabled={busy}>
+                          <option value="">Selecciona un revendedor</option>
+                          {availableResellers.map((reseller) => <option key={reseller.id} value={reseller.id}>{reseller.name}{reseller.documentId ? " — " + reseller.documentId : ""}</option>)}
+                        </select>
+                      </label>
+                    ) : null}
                     <label className="public-order-field">
                       <span>Cédula del cliente *</span>
                       <input
@@ -585,7 +607,7 @@ export function PublicCartExperience({
                     </label>
                     {lookupLoading ? <p className="public-cart-lookup-note" role="status"><LoaderCircle size={14} className="public-order-spinner" /> Buscando en tu directorio...</p> : null}
                     {lookupMessage ? <p className={"public-cart-lookup-note" + (lookupState === "found" ? " success" : "")} role="status">{lookupMessage}</p> : null}
-                    {lookupState === "found" || lookupState === "not-found" ? (
+                    {isAdminRegistrar || lookupState === "found" || lookupState === "not-found" ? (
                       <>
                         <div className="public-order-form-grid">
                           <label className="public-order-field">
@@ -622,7 +644,7 @@ export function PublicCartExperience({
                           <div className="public-cart-checkout-grand-total"><span>Total de la venta</span><strong>{money(subtotal)}</strong></div>
                         </div>
                         {orderError ? <p className="public-cart-error" role="alert">{orderError}</p> : null}
-                        <button className="public-order-submit" type="submit" disabled={busy || lookupLoading || !lookupComplete || !acceptCustomerData || hasUnavailable}>
+                        <button className="public-order-submit" type="submit" disabled={busy || lookupLoading || (!isAdminRegistrar && !lookupComplete) || !acceptCustomerData || hasUnavailable || (isAdminRegistrar && !attributedResellerId)}>
                           {busy ? <LoaderCircle className="public-order-spinner" size={17} /> : <ClipboardList size={17} />}
                           {busy ? "Registrando venta..." : "Registrar compra"}
                         </button>
