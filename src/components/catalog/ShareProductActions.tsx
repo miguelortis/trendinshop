@@ -6,6 +6,7 @@ import { useState } from "react";
 type ShareProductActionsProps = {
   title: string;
   description?: string;
+  price?: string;
   productUrl: string;
   imageUrl?: string;
 };
@@ -17,6 +18,7 @@ function isAbortError(error: unknown) {
 export function ShareProductActions({
   title,
   description,
+  price,
   productUrl,
   imageUrl,
 }: ShareProductActionsProps) {
@@ -24,11 +26,11 @@ export function ShareProductActions({
 
   function getShareData() {
     const url = new URL(productUrl, window.location.origin).toString();
-    const text = description?.trim() || "Mira este producto: " + title;
-    return { url, text };
+    const parts = [title, price ? "Precio: " + price : "", description?.trim() || ""].filter(Boolean);
+    return { url, text: parts.join("\n") };
   }
 
-  async function handleStatusShare() {
+  async function handleImageShare() {
     setNotice("");
     const { url, text } = getShareData();
 
@@ -51,7 +53,7 @@ export function ShareProductActions({
       }
 
       try {
-        setNotice("Este dispositivo no permitió adjuntar la imagen. Se abrirá la opción para compartir el enlace del producto.");
+        setNotice("No se pudo adjuntar la imagen desde este navegador. Puedes compartir el enlace por WhatsApp; mostrará la vista previa del producto.");
         await navigator.share({ title, text, url });
         return;
       } catch (error) {
@@ -59,7 +61,7 @@ export function ShareProductActions({
       }
     }
 
-    setNotice("Tu navegador no permite compartir la imagen como archivo. Se abrirá WhatsApp con el enlace del producto.");
+    setNotice("Este navegador no permite adjuntar la imagen. Se abrirá WhatsApp con los datos y el enlace del producto.");
     window.open("https://wa.me/?text=" + encodeURIComponent(text + "\n" + url), "_blank", "noopener,noreferrer");
   }
 
@@ -71,9 +73,9 @@ export function ShareProductActions({
 
   return (
     <div className="share-product-actions">
-      <button className="share-product-button share-product-status" type="button" onClick={() => void handleStatusShare()}>
+      <button className="share-product-button share-product-status" type="button" onClick={() => void handleImageShare()}>
         <Image size={14} />
-        Compartir estado
+        Compartir imagen
       </button>
       <button className="share-product-button" type="button" onClick={handleWhatsAppShare}>
         <MessageCircle size={14} />

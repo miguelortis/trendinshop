@@ -232,9 +232,10 @@ export default async function PublicProductPage({ params }: PageProps) {
   const variantPrices = product.variants.map((variant) => variant.sellingPrice);
   const displayPrice = variantPrices.length ? Math.min(...variantPrices) : product.sellingPrice;
   const maxVariantPrice = variantPrices.length ? Math.max(...variantPrices) : product.sellingPrice;
-  const shareDescription = product.description
-    ? product.description.slice(0, 180)
-    : product.title + " · " + money(displayPrice);
+  const shareDescription = product.description || product.title;
+  const sharePrice = displayPrice === maxVariantPrice
+    ? money(displayPrice)
+    : money(displayPrice) + " – " + money(maxVariantPrice);
 
   return (
     <main className="public-catalog-shell public-product-shell">
@@ -282,6 +283,7 @@ export default async function PublicProductPage({ params }: PageProps) {
           <ShareProductActions
             title={product.title}
             description={shareDescription}
+            price={sharePrice}
             productUrl={shareUrl}
             imageUrl={primaryImage?.url}
           />
