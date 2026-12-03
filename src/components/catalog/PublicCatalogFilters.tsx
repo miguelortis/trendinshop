@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, Filter, Link2, Search, SlidersHorizontal, X } from "lucide-react";
+import { ShareProductActions } from "@/components/catalog/ShareProductActions";
 
 type ImageRecord = { url: string; alt?: string; isPrimary?: boolean };
 type VariantOption = { name: string; value: string };
@@ -227,6 +228,15 @@ export function PublicCatalogFilters({ resellerId, products, combos, initialFilt
         {product.variants.length ? <div className="public-catalog-variants" aria-label="Variantes disponibles">{product.variants.map((variant) =>
           <span key={variant.id}>{variant.label}</span>)}</div> : null}
         <div className="public-catalog-price-row"><span>Precio de venta</span><strong>{max > min ? "Desde " + money(min) : money(min)}</strong></div>
+        <div className="public-catalog-card-share">
+          <ShareProductActions
+            title={product.title}
+            description={product.description || product.title}
+            price={min === max ? money(min) : money(min) + " – " + money(max)}
+            productUrl={"/tienda/" + resellerId + "/producto/" + product.id}
+            imageUrl={image?.url}
+          />
+        </div>
       </div>
     </article>;
   };
