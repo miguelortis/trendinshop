@@ -539,6 +539,12 @@ export default function ResellerCatalogPage() {
                     <ShareProductActions
                       title={product.title}
                       description={product.description || product.title}
+                      price={(() => {
+                        const prices = product.variants.filter((variant) => variant.stock > 0).map((variant) => catalogVariantPrices.get(variant._id) ?? item.sellingPrice);
+                        const minimum = prices.length ? Math.min(...prices) : item.sellingPrice;
+                        const maximum = prices.length ? Math.max(...prices) : item.sellingPrice;
+                        return minimum === maximum ? money(minimum) : money(minimum) + " – " + money(maximum);
+                      })()}
                       productUrl={"/tienda/" + user.id + "/producto/" + product._id}
                       imageUrl={primaryImage?.url}
                     />
