@@ -154,7 +154,7 @@ export function PublicCartExperience({
         }
       : blankCustomer,
   );
-  const [attributedResellerId, setAttributedResellerId] = useState(resellerId);
+  const [attributedResellerId, setAttributedResellerId] = useState("ADMIN");
   const [availableResellers, setAvailableResellers] = useState<{ id: string; name: string; documentId: string }[]>([]);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupState, setLookupState] = useState<"idle" | "checking" | "found" | "not-found" | "error">("idle");
@@ -240,9 +240,9 @@ export function PublicCartExperience({
         if (active) {
           setAvailableResellers(response.data.resellers);
           setAttributedResellerId((current) =>
-            response.data.resellers.some((reseller) => reseller.id === current)
+            current === "ADMIN" || response.data.resellers.some((reseller) => reseller.id === current)
               ? current
-              : response.data.resellers.some((reseller) => reseller.id === resellerId) ? resellerId : "",
+              : "ADMIN",
           );
         }
       })
@@ -595,20 +595,20 @@ export function PublicCartExperience({
               {isSellerView ? (
                 <>
                   <div className="public-cart-panel-heading"><div><span className="panel-kicker">Venta asistida</span><h2>Registrar compra del cliente</h2></div></div>
-                  <p className="public-cart-checkout-hint">{isAdminRegistrar ? "Registra esta compra a nombre de un revendedor. Se aplicarán sus precios y se calcularán sus saldos." : shareToken ? "El enlace de tu tienda llegó a tu cuenta. Completa o recupera los datos del cliente y registra la venta desde aquí." : "Completa los datos del cliente y registra la venta desde tu carrito."}</p>
+                  <p className="public-cart-checkout-hint">{isAdminRegistrar ? "Por defecto, la venta queda a nombre del administrador. También puedes asignarla a un revendedor para aplicar sus precios y saldos." : shareToken ? "El enlace de tu tienda llegó a tu cuenta. Completa o recupera los datos del cliente y registra la venta desde aquí." : "Completa los datos del cliente y registra la venta desde tu carrito."}</p>
                   <form className="public-cart-customer-form" onSubmit={handleSubmit}>
                     {isAdminRegistrar ? (
                       <label className="public-order-field">
                         <span>Registrar venta a nombre de *</span>
                         <select required value={attributedResellerId} onChange={async (event) => {
-                          const nextResellerId = event.target.value;
-                          setAttributedResellerId(nextResellerId);
-                          if (!nextResellerId || !items.length) return;
+                          const nextOwner = event.target.value;
+                          setAttributedResellerId(nextOwner);
+                          if (nextOwner === "ADMIN" || !items.length) return;
                           setBusy(true);
                           setOrderError("");
                           try {
                             const response = await api.post<CartResponse>("/public-carts/validate", {
-                              resellerId: nextResellerId,
+                              resellerId: nextOwner,
                               items: draft(items),
                             });
                             setItems(response.data.items);
@@ -618,7 +618,7 @@ export function PublicCartExperience({
                             setBusy(false);
                           }
                         }} disabled={busy}>
-                          <option value="">Selecciona un revendedor</option>
+                          <option value="ADMIN">Venta propia del administrador</option>
                           {availableResellers.map((reseller) => <option key={reseller.id} value={reseller.id}>{reseller.name}{reseller.documentId ? " — " + reseller.documentId : ""}</option>)}
                         </select>
                       </label>
