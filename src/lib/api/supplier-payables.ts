@@ -273,7 +273,12 @@ function normalizedItems(sale: SaleRecord, isResellerSale: boolean) {
 function serializeSale(sale: SaleRecord, reseller?: UserRecord) {
   const items = normalizedItems(sale, true);
   const supplierAmountDue = fromCents(items.reduce((sum, item) => sum + toCents(item.wholesaleCost), 0));
-  const supplierAmountPaid = fromCents(items.reduce((sum, item) => sum + toCents(item.supplierAmountPaid), 0));
+  // The sale-level MongoDB field is the authoritative persisted amount.
+  // Do not reconstruct this response field from item costs: historical line
+  // snapshots can be scaled/stale (e.g. $0.08) while the sale stores $8.00.
+  const itemPaidTotal = fromCents(items.reduce((sum, item) => sum + toCents(item.supplierAmountPaid), 0));
+  const persistedPaid = Number(sale.supplierAmountPaid);
+  const supplierAmountPaid = Number.isFinite(persistedPaid) ? persistedPaid : itemPaidTotal;
   const supplierBalanceDue = fromCents(items.reduce((sum, item) => sum + toCents(item.supplierBalanceDue), 0));
   return {
     _id: String(sale._id),
