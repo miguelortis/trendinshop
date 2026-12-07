@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Minus, Plus, ShoppingCart, Trash2 } from "lucide-react";
+import { ArrowLeft, Minus, Plus, Search, ShoppingCart, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -61,6 +61,7 @@ export default function NewSalePage() {
   const [paymentMethod, setPaymentMethod] = useState("CASH");
   const [note, setNote] = useState("");
   const [formError, setFormError] = useState("");
+  const [productSearch, setProductSearch] = useState<Record<number, string>>({});
 
   const options = useQuery({
     queryKey: ["sale-options", user?.role, resellerId],
@@ -239,17 +240,60 @@ export default function NewSalePage() {
                         </button>
                       ) : null}
                     </div>
-                    <label className="field">
-                      <span>Producto / variante *</span>
-                      <select required value={line.variantId} onChange={(event) => chooseVariant(line.id, event.target.value)}>
-                        <option value="">Selecciona una variante</option>
-                        {(options.data ?? []).map((option) => (
-                          <option key={option.variantId} value={option.variantId}>
-                            {optionsText(option)}
-                          </option>
+                    <div className="field sale-product-search-field">
+                      <label htmlFor={"sale-product-search-" + line.id}>Buscar producto o variante *</label>
+                      <div className="sale-product-search-input-wrap">
+                        <Search size={16} aria-hidden="true" />
+                        <input
+                          id={"sale-product-search-" + line.id}
+                          type="search"
+                          autoComplete="off"
+                          value={productSearch[line.id] ?? (line.option ? optionsText(line.option) : "")}
+                          onChange={(event) => {
+                            setProductSearch((current) => ({ ...current, [line.id]: event.target.value }));
+                            if (line.variantId) updateLine(line.id, { variantId: "", unitPrice: "" });
+                          }}
+                          placeholder="Escribe nombre, SKU, color o talla..."
+                          aria-label="Buscar producto por nombre, SKU o variante"
+                        />
+                        {productSearch[line.id] ? (
+                          <button type="button" aria-label="Limpiar búsqueda" onClick={() => {
+                            setProductSearch((current) => ({ ...current, [line.id]: "" }));
+                            updateLine(line.id, { variantId: "", unitPrice: "" });
+                          }}><X size={14} /></button>
+                        ) : null}
+                      </div>
+                      <div className="sale-product-search-results" role="listbox" aria-label="Resultados de productos">
+                        {(options.data ?? []).filter((option) => {
+                          const query = (productSearch[line.id] ?? "").trim().toLocaleLowerCase();
+                          if (!query) return !line.variantId || option.variantId === line.variantId;
+                          const haystack = [option.productTitle, option.productSku, option.variantLabel, option.variantSku, ...option.options.flatMap((attribute) => [attribute.name, attribute.value])].join(" ").toLocaleLowerCase();
+                          return haystack.includes(query);
+                        }).slice(0, 12).map((option) => (
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={line.variantId === option.variantId}
+                            key={option.variantId}
+                            className={"sale-product-search-result" + (line.variantId === option.variantId ? " selected" : "")}
+                            onClick={() => {
+                              chooseVariant(line.id, option.variantId);
+                              setProductSearch((current) => ({ ...current, [line.id]: optionsText(option) }));
+                            }}
+                          >
+                            <span><strong>{option.productTitle}</strong><small>{option.productSku} · {option.variantLabel}{option.options.length ? " · " + option.options.map((attribute) => attribute.name + ": " + attribute.value).join(" / ") : ""}</small></span>
+                            <span className="sale-product-search-meta"><strong>{money(option.defaultUnitPrice)}</strong><small>{option.stock} disponibles</small></span>
+                          </button>
                         ))}
-                      </select>
-                    </label>
+                        {(options.data ?? []).filter((option) => {
+                          const query = (productSearch[line.id] ?? "").trim().toLocaleLowerCase();
+                          const haystack = [option.productTitle, option.productSku, option.variantLabel, option.variantSku, ...option.options.flatMap((attribute) => [attribute.name, attribute.value])].join(" ").toLocaleLowerCase();
+                          return query && haystack.includes(query);
+                        }).length === 0 && (productSearch[line.id] ?? "").trim() ? (
+                          <p className="sale-product-search-empty">No encontramos productos con esa búsqueda.</p>
+                        ) : null}
+                      </div>
+                    </div>
                     {line.option ? (
                       <div className="sale-stock-hint">
                         <span>SKU {line.option.variantSku}</span>

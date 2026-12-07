@@ -1992,6 +1992,24 @@ button, input, select, textarea { font: inherit; }
   font-weight: 800;
   white-space: nowrap;
 }
+
+.sale-product-search-field { position: relative; min-width: 0; }
+.sale-product-search-field > label { display: block; margin-bottom: 6px; color: #344054; font-size: 11px; font-weight: 700; }
+.sale-product-search-input-wrap { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 11px; border: 1px solid #d0d5dd; border-radius: 10px; background: #fff; color: #667085; }
+.sale-product-search-input-wrap:focus-within { border-color: #8b5cf6; box-shadow: 0 0 0 3px rgba(139,92,246,.12); }
+.sale-product-search-input-wrap input { flex: 1; min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: #101828; font-size: 12px; }
+.sale-product-search-input-wrap button { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 7px; background: #f2f4f7; color: #667085; cursor: pointer; }
+.sale-product-search-results { display: grid; max-height: 250px; overflow-y: auto; margin-top: 7px; border: 1px solid #eaecf0; border-radius: 10px; background: #fff; }
+.sale-product-search-result { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 10px 11px; border: 0; border-bottom: 1px solid #f2f4f7; background: #fff; color: #101828; text-align: left; cursor: pointer; }
+.sale-product-search-result:last-child { border-bottom: 0; }
+.sale-product-search-result:hover, .sale-product-search-result.selected { background: #f8f5ff; }
+.sale-product-search-result > span:first-child { display: grid; gap: 4px; min-width: 0; }
+.sale-product-search-result strong { overflow: hidden; font-size: 11px; font-weight: 750; text-overflow: ellipsis; }
+.sale-product-search-result small { color: #667085; font-size: 9px; line-height: 1.4; }
+.sale-product-search-meta { display: grid; flex: 0 0 auto; gap: 4px; text-align: right; }
+.sale-product-search-meta strong { color: #6941c6; }
+.sale-product-search-empty { margin: 0; padding: 13px; color: #667085; font-size: 11px; }
+
 .sale-line-list { display: grid; gap: 12px; }
 .sale-line-card {
   padding: 14px;
