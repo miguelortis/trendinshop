@@ -124,6 +124,7 @@ function methodLabel(method: PaymentMethod) {
 
 type ConfirmedAllocation = {
   saleId: mongoose.Types.ObjectId;
+  amount: number;
   status?: "PENDING" | "CONFIRMED" | "REJECTED";
   allocations?: {
     productId: mongoose.Types.ObjectId;
@@ -146,16 +147,38 @@ async function reconcileConfirmedSupplierPayments(
   let query = ResellerSupplierPaymentModel.find({
     saleId: { $in: saleIds },
     status: "CONFIRMED",
-  }).select("saleId allocations").lean();
+  }).select("saleId amount allocations").lean();
   if (session) query = query.session(session);
   const payments = await query.exec() as unknown as ConfirmedAllocation[];
   const paidBySale = new Map<string, Map<string, number>>();
   for (const payment of payments) {
     const saleKey = String(payment.saleId);
     const byItem = paidBySale.get(saleKey) ?? new Map<string, number>();
-    for (const allocation of payment.allocations ?? []) {
-      const itemKey = String(allocation.productId) + ":" + String(allocation.variantId);
-      byItem.set(itemKey, (byItem.get(itemKey) ?? 0) + Math.max(0, toCents(allocation.amount)));
+    const allocations = (payment.allocations ?? []).map((allocation) => ({
+      itemKey: String(allocation.productId) + ":" + String(allocation.variantId),
+      cents: Math.max(0, toCents(allocation.amount)),
+    }));
+    const recordedAllocationCents = allocations.reduce((sum, allocation) => sum + allocation.cents, 0);
+    const confirmedPaymentCents = Math.max(0, toCents(payment.amount ?? 0));
+
+    // The confirmed payment header is authoritative. Older allocations may have
+    // been persisted at 1/100 of the confirmed amount (e.g. 0.08 vs 8.00).
+    // Normalize proportionally so line-level balances agree with the payment ledger.
+    if (confirmedPaymentCents > 0 && recordedAllocationCents > 0 && recordedAllocationCents !== confirmedPaymentCents) {
+      let distributedCents = 0;
+      allocations.forEach((allocation, index) => {
+        const normalizedCents = index === allocations.length - 1
+          ? confirmedPaymentCents - distributedCents
+          : Math.floor((allocation.cents / recordedAllocationCents) * confirmedPaymentCents);
+        allocation.cents = Math.max(0, normalizedCents);
+        distributedCents += allocation.cents;
+      });
+    } else if (confirmedPaymentCents > 0 && allocations.length === 1 && recordedAllocationCents === 0) {
+      allocations[0].cents = confirmedPaymentCents;
+    }
+
+    for (const allocation of allocations) {
+      byItem.set(allocation.itemKey, (byItem.get(allocation.itemKey) ?? 0) + allocation.cents);
     }
     paidBySale.set(saleKey, byItem);
   }
