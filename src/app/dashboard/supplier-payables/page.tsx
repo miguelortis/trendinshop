@@ -135,7 +135,13 @@ function normalizeSaleSupplierBalances(sale: SupplierSale): SupplierSale {
     ...calculateItemSupplierBalance(item),
   }));
   const supplierAmountDueCents = items.reduce((sum: number, item) => sum + toCents(item.wholesaleCost), 0);
-  const supplierAmountPaidCents = items.reduce((sum: number, item) => sum + toCents(item.supplierAmountPaid), 0);
+  const itemPaidTotalCents = items.reduce((sum: number, item) => sum + toCents(item.supplierAmountPaid), 0);
+  // Keep the sale-level amount returned by GET /api/supplier-payables.
+  // Rebuilding it from line snapshots can shrink a persisted $8.00 to $0.08.
+  const persistedPaid = Number(sale.supplierAmountPaid);
+  const supplierAmountPaidCents = Number.isFinite(persistedPaid)
+    ? toCents(persistedPaid)
+    : itemPaidTotalCents;
   const supplierBalanceDueCents = Math.max(0, supplierAmountDueCents - supplierAmountPaidCents);
   const supplierPaymentStatus: SupplierSale["supplierPaymentStatus"] =
     supplierBalanceDueCents <= 0
