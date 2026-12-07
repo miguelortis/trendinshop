@@ -150,20 +150,20 @@ async function reconcileConfirmedSupplierPayments(
   }).select("saleId amount allocations").lean();
   if (session) query = query.session(session);
   const payments = await query.exec() as unknown as ConfirmedAllocation[];
-  const paidBySale = new Map<string, Map<string, number>>();
+  const paidBySale = new Map<string, { byItem: Map<string, number>; totalCents: number }>();
   for (const payment of payments) {
     const saleKey = String(payment.saleId);
-    const byItem = paidBySale.get(saleKey) ?? new Map<string, number>();
+    const current = paidBySale.get(saleKey) ?? { byItem: new Map<string, number>(), totalCents: 0 };
     const allocations = (payment.allocations ?? []).map((allocation) => ({
       itemKey: String(allocation.productId) + ":" + String(allocation.variantId),
       cents: Math.max(0, toCents(allocation.amount)),
     }));
     const recordedAllocationCents = allocations.reduce((sum, allocation) => sum + allocation.cents, 0);
     const confirmedPaymentCents = Math.max(0, toCents(payment.amount ?? 0));
+    current.totalCents += confirmedPaymentCents;
 
-    // The confirmed payment header is authoritative. Older allocations may have
-    // been persisted at 1/100 of the confirmed amount (e.g. 0.08 vs 8.00).
-    // Normalize proportionally so line-level balances agree with the payment ledger.
+    // The confirmed payment header is authoritative. Normalize historical
+    // allocation totals to the confirmed amount, preserving their proportions.
     if (confirmedPaymentCents > 0 && recordedAllocationCents > 0 && recordedAllocationCents !== confirmedPaymentCents) {
       let distributedCents = 0;
       allocations.forEach((allocation, index) => {
@@ -173,30 +173,49 @@ async function reconcileConfirmedSupplierPayments(
         allocation.cents = Math.max(0, normalizedCents);
         distributedCents += allocation.cents;
       });
-    } else if (confirmedPaymentCents > 0 && allocations.length === 1 && recordedAllocationCents === 0) {
-      allocations[0].cents = confirmedPaymentCents;
     }
 
     for (const allocation of allocations) {
-      byItem.set(allocation.itemKey, (byItem.get(allocation.itemKey) ?? 0) + allocation.cents);
+      current.byItem.set(allocation.itemKey, (current.byItem.get(allocation.itemKey) ?? 0) + allocation.cents);
     }
-    paidBySale.set(saleKey, byItem);
+    paidBySale.set(saleKey, current);
   }
 
   return sales.map((sale) => {
-    const allocations = paidBySale.get(String(sale._id));
-    if (!allocations?.size) return sale;
-    const remainingByItem = new Map(allocations);
-    const items = sale.items.map((item) => {
+    const paymentLedger = paidBySale.get(String(sale._id));
+    if (!paymentLedger || paymentLedger.totalCents <= 0) return sale;
+
+    // Rebuild line-level paid amounts from confirmed payments. Honor matching
+    // product/variant allocations first, then distribute unmatched amounts over
+    // remaining line balances so stale IDs cannot make a confirmed payment vanish.
+    const remainingByItem = new Map(paymentLedger.byItem);
+    let unappliedCents = 0;
+    const items = (sale.items ?? []).map((item) => {
       const itemKey = String(item.productId) + ":" + String(item.variantId);
-      if (!remainingByItem.has(itemKey)) return item;
-      const availablePaid = remainingByItem.get(itemKey) ?? 0;
       const itemCost = Math.max(0, toCents(item.unitCost)) * Math.max(0, Math.trunc(item.quantity));
-      const applied = Math.min(itemCost, availablePaid);
-      remainingByItem.set(itemKey, Math.max(0, availablePaid - applied));
+      const requested = remainingByItem.get(itemKey) ?? 0;
+      const applied = Math.min(itemCost, requested);
+      remainingByItem.delete(itemKey);
+      unappliedCents += requested - applied;
       return { ...item, supplierAmountPaid: fromCents(applied) };
     });
-    return { ...sale, items };
+
+    for (const amount of remainingByItem.values()) unappliedCents += amount;
+    const matchedPaidCents = items.reduce((sum, item) => sum + toCents(item.supplierAmountPaid ?? 0), 0);
+    let fallbackCents = Math.max(unappliedCents, paymentLedger.totalCents - matchedPaidCents);
+    const reconciledItems = items.map((item) => {
+      if (fallbackCents <= 0) return item;
+      const itemCost = Math.max(0, toCents(item.unitCost)) * Math.max(0, Math.trunc(item.quantity));
+      const alreadyPaid = Math.max(0, toCents(item.supplierAmountPaid ?? 0));
+      const capacity = Math.max(0, itemCost - alreadyPaid);
+      const applied = Math.min(capacity, fallbackCents);
+      fallbackCents -= applied;
+      return applied > 0
+        ? { ...item, supplierAmountPaid: fromCents(alreadyPaid + applied) }
+        : item;
+    });
+
+    return { ...sale, items: reconciledItems };
   });
 }
 
