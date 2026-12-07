@@ -552,6 +552,7 @@ export async function createSale(request: Request, userId: string, userRole: str
     const note = text(body.note).slice(0, 500);
     await connectMongoDB();
     const requestedOwnerId = text(body.resellerId);
+    const adminOwnSale = userRole === "ADMIN" && body.saleOwnerMode === "ADMIN" && !requestedOwnerId;
     let saleOwnerId = userId;
     let saleOwnerRole = userRole;
     if (userRole === "ADMIN" && requestedOwnerId) {
@@ -586,7 +587,7 @@ export async function createSale(request: Request, userId: string, userRole: str
         if (userRole === "RESELLER" && originalResellerId !== userId) {
           fail("Este carrito no pertenece a tu catálogo.", 403, "SHARED_CART_OWNER_MISMATCH");
         }
-        if (userRole === "ADMIN" && !requestedOwnerId) {
+        if (userRole === "ADMIN" && !requestedOwnerId && !adminOwnSale) {
           const originalReseller = await UserModel.findOne({ _id: originalResellerId, role: "RESELLER", isActive: true }).select("_id").session(transactionSession).lean();
           if (!originalReseller) fail("El revendedor que compartió el carrito ya no está activo.", 409, "RESELLER_NOT_FOUND");
           saleOwnerId = originalResellerId;
@@ -719,9 +720,12 @@ export async function createSale(request: Request, userId: string, userRole: str
 
       const comboIds = [...new Set(effectiveLines.flatMap((line) => line.comboId ? [line.comboId] : []))];
       if (comboIds.length) {
+        const comboOwnerId = saleOwnerRole === "RESELLER"
+          ? saleOwnerId
+          : sharedCart ? String((sharedCart as any).resellerId) : saleOwnerId;
         const activeCombos = await ResellerComboModel.find({
           _id: { $in: comboIds },
-          resellerId: saleOwnerId,
+          resellerId: comboOwnerId,
           isActive: true,
         }).session(transactionSession).select("_id").lean();
         if (activeCombos.length !== comboIds.length) {
