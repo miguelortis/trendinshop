@@ -122,6 +122,61 @@ function methodLabel(method: PaymentMethod) {
   return labels[method];
 }
 
+type ConfirmedAllocation = {
+  saleId: mongoose.Types.ObjectId;
+  status?: "PENDING" | "CONFIRMED" | "REJECTED";
+  allocations?: {
+    productId: mongoose.Types.ObjectId;
+    variantId: mongoose.Types.ObjectId;
+    amount: number;
+  }[];
+};
+
+/**
+ * Confirmed payment allocations are the audit ledger. Reconcile the sale snapshot
+ * from that ledger so a stale/corrupted supplierAmountPaid value cannot reopen a
+ * debt that was already paid.
+ */
+async function reconcileConfirmedSupplierPayments(
+  sales: SaleRecord[],
+  session?: mongoose.ClientSession,
+) {
+  if (!sales.length) return sales;
+  const saleIds = sales.map((sale) => sale._id);
+  let query = ResellerSupplierPaymentModel.find({
+    saleId: { $in: saleIds },
+    status: "CONFIRMED",
+  }).select("saleId allocations").lean();
+  if (session) query = query.session(session);
+  const payments = await query.exec() as unknown as ConfirmedAllocation[];
+  const paidBySale = new Map<string, Map<string, number>>();
+  for (const payment of payments) {
+    const saleKey = String(payment.saleId);
+    const byItem = paidBySale.get(saleKey) ?? new Map<string, number>();
+    for (const allocation of payment.allocations ?? []) {
+      const itemKey = String(allocation.productId) + ":" + String(allocation.variantId);
+      byItem.set(itemKey, (byItem.get(itemKey) ?? 0) + Math.max(0, toCents(allocation.amount)));
+    }
+    paidBySale.set(saleKey, byItem);
+  }
+
+  return sales.map((sale) => {
+    const allocations = paidBySale.get(String(sale._id));
+    if (!allocations?.size) return sale;
+    const remainingByItem = new Map(allocations);
+    const items = sale.items.map((item) => {
+      const itemKey = String(item.productId) + ":" + String(item.variantId);
+      if (!remainingByItem.has(itemKey)) return item;
+      const availablePaid = remainingByItem.get(itemKey) ?? 0;
+      const itemCost = Math.max(0, toCents(item.unitCost)) * Math.max(0, Math.trunc(item.quantity));
+      const applied = Math.min(itemCost, availablePaid);
+      remainingByItem.set(itemKey, Math.max(0, availablePaid - applied));
+      return { ...item, supplierAmountPaid: fromCents(applied) };
+    });
+    return { ...sale, items };
+  });
+}
+
 function normalizedItems(sale: SaleRecord, isResellerSale: boolean) {
   return (sale.items ?? []).map((item) => {
     const quantity = Math.max(0, Math.trunc(item.quantity));
@@ -209,6 +264,7 @@ export async function listSupplierPayables(userId: string, userRole: string) {
       resellerUsers = self ? [self] : [];
     }
 
+    sales = await reconcileConfirmedSupplierPayments(sales);
     const resellerById = new Map<string, UserRecord>();
     for (const reseller of resellerUsers) {
       resellerById.set(String(reseller._id), reseller);
@@ -373,7 +429,8 @@ export async function registerSupplierPayment(request: Request, userId: string, 
         const sale = await SaleModel.findOne({ _id: saleId, ownerId: userId, isActive: true })
           .session(transactionSession).lean() as unknown as SaleRecord | null;
         if (!sale) fail("No encontramos esa venta en tu cuenta.", 404, "SALE_NOT_FOUND");
-        const items = normalizedItems(sale, true);
+        const [reconciledSale] = await reconcileConfirmedSupplierPayments([sale], transactionSession);
+        const items = normalizedItems(reconciledSale, true);
         const balanceCents = items.reduce((sum, item) => sum + toCents(item.supplierBalanceDue), 0);
         const pendingRows = await ResellerSupplierPaymentModel.aggregate([
           { $match: { saleId: sale._id, status: "PENDING" } },
@@ -431,6 +488,8 @@ export async function registerSupplierPayment(request: Request, userId: string, 
         .lean() as unknown as SaleRecord | null;
 
       if (!sale) fail("No encontramos esa venta.", 404, "SALE_NOT_FOUND");
+      const [reconciledSale] = await reconcileConfirmedSupplierPayments([sale], transactionSession);
+      sale.items = reconciledSale.items;
 
       const reseller = await UserModel.findOne({ _id: sale.ownerId, role: "RESELLER" })
         .select("_id")
@@ -613,6 +672,8 @@ export async function reviewSupplierPayment(request: Request, paymentId: string,
         isActive: true,
       }).session(transactionSession).lean() as unknown as SaleRecord | null;
       if (!sale) fail("No encontramos la venta asociada al abono.", 404, "SALE_NOT_FOUND");
+      const [reconciledSale] = await reconcileConfirmedSupplierPayments([sale], transactionSession);
+      sale.items = reconciledSale.items;
 
       const lineBalances = sale.items.map((item) => {
         const quantity = Math.max(0, Math.trunc(item.quantity));
