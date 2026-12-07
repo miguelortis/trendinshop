@@ -220,11 +220,33 @@ async function reconcileConfirmedSupplierPayments(
 }
 
 function normalizedItems(sale: SaleRecord, isResellerSale: boolean) {
-  return (sale.items ?? []).map((item) => {
+  const sourceItems = sale.items ?? [];
+  const lineCosts = sourceItems.map((item) =>
+    Math.max(0, toCents(item.unitCost)) * Math.max(0, Math.trunc(item.quantity)),
+  );
+  const totalCostCents = lineCosts.reduce((sum, value) => sum + value, 0);
+  const itemPaidCents = sourceItems.reduce((sum, item, index) => {
+    const paid = Math.max(0, toCents(item.supplierAmountPaid ?? 0));
+    return sum + Math.min(lineCosts[index], paid);
+  }, 0);
+
+  // Sale.supplierAmountPaid is the persisted sale-level source of truth.
+  // Older records may have a correct sale total (e.g. 8.00) while the
+  // per-item snapshot is stale/scaled (e.g. 0.08). Never let that stale
+  // snapshot overwrite the authoritative amount sent to the client.
+  const salePaidValue = Number(sale.supplierAmountPaid);
+  const targetPaidCents = Math.min(
+    totalCostCents,
+    Math.max(0, Number.isFinite(salePaidValue) ? toCents(salePaidValue) : itemPaidCents),
+  );
+  let remainingPaidCents = targetPaidCents;
+
+  return sourceItems.map((item, index) => {
     const quantity = Math.max(0, Math.trunc(item.quantity));
     const unitCostCents = Math.max(0, toCents(item.unitCost));
-    const costCents = unitCostCents * quantity;
-    const paidCents = Math.min(costCents, Math.max(0, toCents(item.supplierAmountPaid ?? 0)));
+    const costCents = lineCosts[index];
+    const paidCents = Math.min(costCents, remainingPaidCents);
+    remainingPaidCents -= paidCents;
     const paid = fromCents(paidCents);
     // La deuda usa el costo unitario capturado en la venta por su cantidad, nunca un saldo guardado.
     const due = isResellerSale ? fromCents(Math.max(0, costCents - paidCents)) : 0;
