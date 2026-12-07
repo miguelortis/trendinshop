@@ -170,7 +170,7 @@ async function reconcileConfirmedSupplierPayments(
       allocations.forEach((allocation, index) => {
         const normalizedCents = index === allocations.length - 1
           ? confirmedPaymentCents - distributedCents
-          : Math.round((allocation.cents / recordedAllocationCents) * confirmedPaymentCents);
+          : Math.floor((allocation.cents / recordedAllocationCents) * confirmedPaymentCents);
         allocation.cents = Math.max(0, normalizedCents);
         distributedCents += allocation.cents;
       });
