@@ -1,6 +1,5 @@
 "use client";
 
-import { upload } from "@vercel/blob/client";
 import {
   Clipboard,
   ExternalLink,
@@ -190,20 +189,26 @@ export function ProductImageUploader({
           emit(optimizedItem);
         }
 
-        const safeFileName = uploadFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const pathname = `pending/products/${user.id}/${crypto.randomUUID()}-${safeFileName}`;
-        const blob = await upload(pathname, uploadFile, {
-          access: "public",
-          handleUploadUrl: "/api/blob/upload",
-          clientPayload: JSON.stringify({ purpose: "product-image" }),
-          onUploadProgress(event) {
-            setItems((current) =>
-              current.map((item) =>
-                item.id === id ? { ...item, progress: event.percentage } : item,
-              ),
-            );
+        const formData = new FormData();
+        formData.append("file", uploadFile);
+        const response = await api.post<{ ok: true; blob: { url: string } }>(
+          "/blob/upload-r2",
+          formData,
+          {
+            headers: { "Content-Type": "multipart/form-data" },
+            onUploadProgress(event) {
+              const percentage = event.total
+                ? Math.round((event.loaded / event.total) * 100)
+                : 0;
+              setItems((current) =>
+                current.map((item) =>
+                  item.id === id ? { ...item, progress: percentage } : item,
+                ),
+              );
+            },
           },
-        });
+        );
+        const blob = response.data.blob;
 
         const current = workingItems.filter((item) => item.id !== id);
         const uploaded: ImageItem = {
@@ -236,7 +241,7 @@ export function ProductImageUploader({
           message.includes("forbidden")
         ) {
           setError(
-            "Vercel Blob no está conectado o autorizado para este entorno de Vercel.",
+            "Cloudflare R2 no está configurado o no autorizó la subida de imágenes.",
           );
         } else {
           setError("No pudimos subir " + file.name + ".");
