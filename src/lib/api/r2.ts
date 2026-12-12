@@ -89,9 +89,11 @@ async function signedRequest(
     `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
   const url = cfg.endpoint + canonicalUri + (canonicalQuery ? "?" + canonicalQuery : "");
 
+  const requestHeaders = { ...headers, authorization };
+  delete requestHeaders.host;
   const response = await fetch(url, {
     method,
-    headers: { ...headers, authorization },
+    headers: requestHeaders,
     body: method === "GET" || method === "DELETE" ? undefined : new Uint8Array(body),
     cache: "no-store",
   });
