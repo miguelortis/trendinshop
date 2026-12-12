@@ -3,6 +3,7 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import sharp from "sharp";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser, unauthorized } from "@/lib/api/auth-context";
+import { deleteR2Object, getR2KeyFromPublicUrl, isR2PublicUrl, listR2Objects, putR2Object } from "@/lib/api/r2";
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 const PENDING_IMAGE_PREFIX = "pending/products/";
@@ -72,7 +73,7 @@ function isBlockedHost(hostname: string) {
   return false;
 }
 
-export async function prepareBlobUpload(request: Request) {
+export async function uploadPendingR2Image(request: Request) {\n  const user = await getAuthenticatedUser(request);\n  if (!user) return unauthorized();\n\n  try {\n    const form = await request.formData();\n    const file = form.get("file");\n    if (!(file instanceof File)) return errorResponse("Selecciona una imagen.");\n    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) return errorResponse("La imagen no tiene un formato compatible.");\n    if (file.size <= 0 || file.size > MAX_IMAGE_SIZE) return errorResponse("La imagen supera el máximo de 10 MB.");\n\n    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "image.webp";\n    const key = PENDING_IMAGE_PREFIX + user.id + "/" + crypto.randomUUID() + "-" + safeName;\n    const result = await putR2Object(key, Buffer.from(await file.arrayBuffer()), file.type);\n    return NextResponse.json({ ok: true, image: result });\n  } catch (error) {\n    console.error("[R2_UPLOAD]", error);\n    return errorResponse("No pudimos subir la imagen a Cloudflare R2.", 500, "UPLOAD_ERROR");\n  }\n}\n\nexport async function prepareBlobUpload(request: Request) {
   const user = await getAuthenticatedUser(request);
   if (!user) return unauthorized();
 
