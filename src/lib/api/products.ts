@@ -1,4 +1,5 @@
 import { copy, del } from "@vercel/blob";
+import { copyR2Object, deleteR2Urls, getR2KeyFromPublicUrl, isR2PublicUrl } from "@/lib/api/r2";
 import { NextResponse } from "next/server";
 import { connectMongoDB } from "@/lib/db/mongodb";
 import { CategoryModel } from "@/models/Category";
@@ -8,7 +9,7 @@ import { ProductVariantModel } from "@/models/ProductVariant";
 import mongoose from "mongoose";
 import { isPendingProductImageUrl } from "@/lib/api/blob";
 
-type ProductImageData = {
+async function copyProductImage(sourceUrl: string, destination: string) {\n  if (isR2PublicUrl(sourceUrl)) {\n    const sourceKey = getR2KeyFromPublicUrl(sourceUrl);\n    if (!sourceKey) throw new Error("INVALID_R2_IMAGE_URL");\n    return copyR2Object(sourceKey, destination);\n  }\n  return copy(sourceUrl, destination, { access: "public", addRandomSuffix: true });\n}\n\nasync function deleteStoredImageUrls(urls: string[]) {\n  const r2Urls = urls.filter(isR2PublicUrl);\n  const blobUrls = urls.filter((url) => !isR2PublicUrl(url));\n  if (blobUrls.length) await del(blobUrls);\n  if (r2Urls.length) await deleteR2Urls(r2Urls);\n}\n\ntype ProductImageData = {
   url: string;
   alt: string;
   isPrimary: boolean;
@@ -151,7 +152,7 @@ async function promoteProductImages(
   } catch (error) {
     if (permanentUrls.length) {
       try {
-        await del(permanentUrls);
+        await deleteStoredImageUrls(permanentUrls);
       } catch (cleanupError) {
         console.error("[PRODUCT_IMAGE_PROMOTION_CLEANUP]", cleanupError);
       }
@@ -433,7 +434,7 @@ export async function createProduct(
       ];
       if (allPendingImageUrls.length) {
         try {
-          await del(allPendingImageUrls);
+          await deleteStoredImageUrls(allPendingImageUrls);
         } catch (cleanupError) {
           console.error("[PRODUCT_PENDING_IMAGE_CLEANUP]", cleanupError);
         }
@@ -458,7 +459,7 @@ export async function createProduct(
       ];
       if (allPermanentImageUrls.length) {
         try {
-          await del(allPermanentImageUrls);
+          await deleteStoredImageUrls(allPermanentImageUrls);
         } catch (cleanupError) {
           console.error("[PRODUCT_IMAGE_ROLLBACK_CLEANUP]", cleanupError);
         }
@@ -530,7 +531,7 @@ async function prepareEditedProductImages(
   } catch (error) {
     if (newPermanentUrls.length) {
       try {
-        await del(newPermanentUrls);
+        await deleteStoredImageUrls(newPermanentUrls);
       } catch (cleanupError) {
         console.error("[PRODUCT_EDIT_IMAGE_ROLLBACK]", cleanupError);
       }
@@ -796,7 +797,7 @@ export async function updateProduct(
     const allVariantPendingUrls = Array.from(preparedVariantImages.values()).flatMap((item) => item.pendingUrls);
     if (allVariantPendingUrls.length) {
       try {
-        await del(allVariantPendingUrls);
+        await deleteStoredImageUrls(allVariantPendingUrls);
       } catch (cleanupError) {
         console.error("[PRODUCT_EDIT_VARIANT_PENDING_IMAGE_CLEANUP]", cleanupError);
       }
@@ -804,7 +805,7 @@ export async function updateProduct(
 
     if (preparedImages.pendingUrls.length) {
       try {
-        await del(preparedImages.pendingUrls);
+        await deleteStoredImageUrls(preparedImages.pendingUrls);
       } catch (cleanupError) {
         console.error("[PRODUCT_EDIT_PENDING_IMAGE_CLEANUP]", cleanupError);
       }
@@ -816,7 +817,7 @@ export async function updateProduct(
     }
     if (obsoleteImages.length) {
       try {
-        await del(obsoleteImages);
+        await deleteStoredImageUrls(obsoleteImages);
       } catch (cleanupError) {
         console.error("[PRODUCT_EDIT_OBSOLETE_IMAGE_CLEANUP]", cleanupError);
       }
@@ -836,7 +837,7 @@ export async function updateProduct(
   } catch (error) {
     if (!productSaved && promotedImageUrls.length) {
       try {
-        await del(promotedImageUrls);
+        await deleteStoredImageUrls(promotedImageUrls);
       } catch (cleanupError) {
         console.error("[PRODUCT_EDIT_IMAGE_CLEANUP]", cleanupError);
       }
