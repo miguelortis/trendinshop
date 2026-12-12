@@ -18,11 +18,11 @@ function config() {
   return { accountId, accessKeyId, secretAccessKey, bucket, publicUrl, endpoint };
 }
 
-function sha256(value: Buffer | string) {
+function sha256(value: Uint8Array | string) {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function hmac(key: Buffer | string, value: string) {
+function hmac(key: Uint8Array | string, value: string) {
   return createHmac("sha256", key).update(value).digest();
 }
 
@@ -39,7 +39,7 @@ function encodeQuery(value: string) {
 async function signedRequest(
   method: "PUT" | "GET" | "DELETE",
   key?: string,
-  body = Buffer.alloc(0),
+  body: Uint8Array = Buffer.alloc(0),
   extraHeaders: Record<string, string> = {},
   query: Record<string, string> = {},
 ) {
@@ -89,7 +89,7 @@ async function signedRequest(
     `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
   const url = cfg.endpoint + canonicalUri + (canonicalQuery ? "?" + canonicalQuery : "");
 
-  const requestHeaders = { ...headers, authorization };
+  const requestHeaders: Record<string, string> = { ...headers, authorization };
   delete requestHeaders.host;
   const response = await fetch(url, {
     method,
@@ -120,7 +120,7 @@ export function getR2KeyFromPublicUrl(value: string) {
   if (!isR2PublicUrl(value)) return null;
   try {
     const url = new URL(value);
-    return decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+    return decodeURIComponent(url.pathname.replace(/^\\/+/, ""));
   } catch {
     return null;
   }
@@ -162,11 +162,11 @@ export async function listR2Objects(prefix: string) {
   });
   const xml = await response.text();
   const objects: { key: string; lastModified: Date }[] = [];
-  const blocks = xml.match(/<Contents>[\s\S]*?<\/Contents>/g) ?? [];
+  const blocks = xml.match(/<Contents>[\\s\\S]*?<\\/Contents>/g) ?? [];
 
   for (const block of blocks) {
-    const keyMatch = block.match(/<Key>([\s\S]*?)<\/Key>/);
-    const dateMatch = block.match(/<LastModified>([\s\S]*?)<\/LastModified>/);
+    const keyMatch = block.match(/<Key>([\\s\\S]*?)<\\/Key>/);
+    const dateMatch = block.match(/<LastModified>([\\s\\S]*?)<\\/LastModified>/);
     if (!keyMatch || !dateMatch) continue;
     const key = keyMatch[1]
       .replace(/&amp;/g, "&")
