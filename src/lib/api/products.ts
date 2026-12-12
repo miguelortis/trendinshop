@@ -9,7 +9,23 @@ import { ProductVariantModel } from "@/models/ProductVariant";
 import mongoose from "mongoose";
 import { isPendingProductImageUrl } from "@/lib/api/blob";
 
-async function copyProductImage(sourceUrl: string, destination: string) {\n  if (isR2PublicUrl(sourceUrl)) {\n    const sourceKey = getR2KeyFromPublicUrl(sourceUrl);\n    if (!sourceKey) throw new Error("INVALID_R2_IMAGE_URL");\n    return copyR2Object(sourceKey, destination);\n  }\n  return copy(sourceUrl, destination, { access: "public", addRandomSuffix: true });\n}\n\nasync function deleteStoredImageUrls(urls: string[]) {\n  const r2Urls = urls.filter(isR2PublicUrl);\n  const blobUrls = urls.filter((url) => !isR2PublicUrl(url));\n  if (blobUrls.length) await del(blobUrls);\n  if (r2Urls.length) await deleteR2Urls(r2Urls);\n}\n\ntype ProductImageData = {
+async function copyProductImage(sourceUrl: string, destination: string) {
+  if (isR2PublicUrl(sourceUrl)) {
+    const sourceKey = getR2KeyFromPublicUrl(sourceUrl);
+    if (!sourceKey) throw new Error("INVALID_R2_IMAGE_URL");
+    return copyR2Object(sourceKey, destination);
+  }
+  return copy(sourceUrl, destination, { access: "public", addRandomSuffix: true });
+}
+
+async function deleteStoredImageUrls(urls: string[]) {
+  const r2Urls = urls.filter(isR2PublicUrl);
+  const blobUrls = urls.filter((url) => !isR2PublicUrl(url));
+  if (blobUrls.length) await del(blobUrls);
+  if (r2Urls.length) await deleteR2Urls(r2Urls);
+}
+
+type ProductImageData = {
   url: string;
   alt: string;
   isPrimary: boolean;
@@ -131,10 +147,7 @@ async function promoteProductImages(
       const filename = pathname.split("/").pop() || "image-" + (index + 1) + ".webp";
       const destination = "products/" + userId + "/" + productId + "/" + filename;
 
-      const copied = await copy(image.url, destination, {
-        access: "public",
-        addRandomSuffix: true,
-      });
+      const copied = await copyProductImage(image.url, destination);
 
       promoted.push({
         ...image,
@@ -512,10 +525,9 @@ async function prepareEditedProductImages(
       const sourceUrl = new URL(image.url);
       const pathname = decodeURIComponent(sourceUrl.pathname).replace(/^\/+/, "");
       const filename = pathname.split("/").pop() || "image.webp";
-      const copied = await copy(
+      const copied = await copyProductImage(
         image.url,
         "products/" + userId + "/" + productId + "/" + filename,
-        { access: "public", addRandomSuffix: true },
       );
 
       finalImages.push({
