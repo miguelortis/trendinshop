@@ -724,15 +724,29 @@ export async function updateProduct(
       userId,
       product._id.toString(),
     );
-    promotedImageUrls = preparedImages.newPermanentUrls;
+    promotedImageUrls.push(...preparedImages.newPermanentUrls);
 
+    // Track every previously stored image, including images belonging to
+    // variants that are edited or removed.
     const previousImageUrls: string[] = [];
     for (const image of currentImages as ProductImageData[]) {
       previousImageUrls.push(image.url);
     }
+    for (const oldVariant of activeVariants) {
+      for (const image of (oldVariant.images ?? []) as ProductImageData[]) {
+        if (image?.url) previousImageUrls.push(image.url);
+      }
+    }
+
+    // Keep product and variant images that remain referenced after the update.
     const retainedImageUrls = new Set<string>();
     for (const image of preparedImages.images as ProductImageData[]) {
       retainedImageUrls.add(image.url);
+    }
+    for (const prepared of preparedVariantImages.values()) {
+      for (const image of prepared.images as ProductImageData[]) {
+        retainedImageUrls.add(image.url);
+      }
     }
 
     product.set({
