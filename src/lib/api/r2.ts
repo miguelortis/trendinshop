@@ -120,7 +120,7 @@ export function getR2KeyFromPublicUrl(value: string) {
   if (!isR2PublicUrl(value)) return null;
   try {
     const url = new URL(value);
-    return decodeURIComponent(url.pathname.replace(/^\\/+/, ""));
+    return decodeURIComponent(url.pathname.replace(/^\/+/, ""));
   } catch {
     return null;
   }
@@ -162,11 +162,11 @@ export async function listR2Objects(prefix: string) {
   });
   const xml = await response.text();
   const objects: { key: string; lastModified: Date }[] = [];
-  const blocks = xml.match(/<Contents>[\s\\S]*?<\/Contents>/g) ?? [];
+  const blocks = xml.match(/<Contents>[\s\S]*?<\/Contents>/g) ?? [];
 
   for (const block of blocks) {
-    const keyMatch = block.match(/<Key>([\s\\S]*?)<\/Key>/);
-    const dateMatch = block.match(/<LastModified>([\s\\S]*?)<\/LastModified>/);
+    const keyMatch = block.match(/<Key>([\s\S]*?)<\/Key>/);
+    const dateMatch = block.match(/<LastModified>([\s\S]*?)<\/LastModified>/);
     if (!keyMatch || !dateMatch) continue;
     const key = keyMatch[1]
       .replace(/&amp;/g, "&")
