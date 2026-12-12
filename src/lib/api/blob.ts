@@ -48,7 +48,7 @@ function isBlockedHost(hostname: string) {
 function getR2UploadDiagnostic(error: unknown) {
   const message = error instanceof Error ? error.message : "";
   if (message === "R2_NOT_CONFIGURED") return "R2_NOT_CONFIGURED";
-  const requestFailure = message.match(/^R2_REQUEST_FAILED_(\\d{3})$/);
+  const requestFailure = message.match(/^R2_REQUEST_FAILED_(\d{3})$/);
   if (requestFailure) return "R2_REQUEST_FAILED_" + requestFailure[1];
   if (error instanceof TypeError || message === "AbortError" || message === "TimeoutError") {
     return "R2_NETWORK_ERROR";
