@@ -31,7 +31,7 @@ import {
   cleanupCurrentUserPendingImages,
   deleteBlob,
   importImageFromUrl,
-  prepareBlobUpload,
+  prepareBlobUpload,\n  uploadPendingR2Image,
 } from "@/lib/api/blob";
 
 type RouteContext = {
@@ -169,7 +169,7 @@ export async function apiRouter(request: Request, context: RouteContext): Promis
   }
 
   if (resource === "blob") {
-    if (action === "upload" && method === "POST") return prepareBlobUpload(request);
+    if (action === "upload" && method === "POST") return prepareBlobUpload(request);\n    if (action === "upload-r2" && method === "POST") return uploadPendingR2Image(request);
     if (action === "import" && method === "POST") return importImageFromUrl(request);
     if (action === "cleanup-pending" && method === "POST") {
       return cleanupCurrentUserPendingImages(request);
