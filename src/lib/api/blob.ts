@@ -45,6 +45,17 @@ function isBlockedHost(hostname: string) {
   return false;
 }
 
+function getR2UploadDiagnostic(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (message === "R2_NOT_CONFIGURED") return "R2_NOT_CONFIGURED";
+  const requestFailure = message.match(/^R2_REQUEST_FAILED_(\\d{3})$/);
+  if (requestFailure) return "R2_REQUEST_FAILED_" + requestFailure[1];
+  if (error instanceof TypeError || message === "AbortError" || message === "TimeoutError") {
+    return "R2_NETWORK_ERROR";
+  }
+  return "R2_UPLOAD_FAILED";
+}
+
 export async function uploadPendingR2Image(request: Request) {
   const user = await getAuthenticatedUser(request);
   if (!user) return unauthorized();
@@ -61,8 +72,14 @@ export async function uploadPendingR2Image(request: Request) {
     const result = await putR2Object(key, Buffer.from(await file.arrayBuffer()), file.type);
     return NextResponse.json({ ok: true, blob: { url: result.url } });
   } catch (error) {
-    console.error("[R2_UPLOAD]", error);
-    return errorResponse("No pudimos subir la imagen a Cloudflare R2.", 500, "UPLOAD_ERROR");
+    const diagnostic = getR2UploadDiagnostic(error);
+    console.error("[R2_UPLOAD]", diagnostic, error);
+    return NextResponse.json({
+      ok: false,
+      error: "UPLOAD_ERROR",
+      diagnostic,
+      message: "No pudimos subir la imagen a Cloudflare R2.",
+    }, { status: 500 });
   }
 }
 
