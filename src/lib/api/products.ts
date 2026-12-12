@@ -1,4 +1,5 @@
 import { copy, del } from "@vercel/blob";
+import { copyR2Object, deleteR2Urls, getR2KeyFromPublicUrl, isR2PublicUrl } from "@/lib/api/r2";
 import { NextResponse } from "next/server";
 import { connectMongoDB } from "@/lib/db/mongodb";
 import { CategoryModel } from "@/models/Category";
@@ -7,6 +8,22 @@ import { ProductModel } from "@/models/Product";
 import { ProductVariantModel } from "@/models/ProductVariant";
 import mongoose from "mongoose";
 import { isPendingProductImageUrl } from "@/lib/api/blob";
+
+async function copyProductImage(sourceUrl: string, destination: string) {
+  if (isR2PublicUrl(sourceUrl)) {
+    const sourceKey = getR2KeyFromPublicUrl(sourceUrl);
+    if (!sourceKey) throw new Error("INVALID_R2_IMAGE_URL");
+    return copyR2Object(sourceKey, destination);
+  }
+  return copy(sourceUrl, destination, { access: "public", addRandomSuffix: true });
+}
+
+async function deleteStoredImageUrls(urls: string[]) {
+  const r2Urls = urls.filter(isR2PublicUrl);
+  const blobUrls = urls.filter((url) => !isR2PublicUrl(url));
+  if (blobUrls.length) await del(blobUrls);
+  if (r2Urls.length) await deleteR2Urls(r2Urls);
+}
 
 type ProductImageData = {
   url: string;
@@ -130,10 +147,7 @@ async function promoteProductImages(
       const filename = pathname.split("/").pop() || "image-" + (index + 1) + ".webp";
       const destination = "products/" + userId + "/" + productId + "/" + filename;
 
-      const copied = await copy(image.url, destination, {
-        access: "public",
-        addRandomSuffix: true,
-      });
+      const copied = await copyProductImage(image.url, destination);
 
       promoted.push({
         ...image,
@@ -151,7 +165,7 @@ async function promoteProductImages(
   } catch (error) {
     if (permanentUrls.length) {
       try {
-        await del(permanentUrls);
+        await deleteStoredImageUrls(permanentUrls);
       } catch (cleanupError) {
         console.error("[PRODUCT_IMAGE_PROMOTION_CLEANUP]", cleanupError);
       }
@@ -433,7 +447,7 @@ export async function createProduct(
       ];
       if (allPendingImageUrls.length) {
         try {
-          await del(allPendingImageUrls);
+          await deleteStoredImageUrls(allPendingImageUrls);
         } catch (cleanupError) {
           console.error("[PRODUCT_PENDING_IMAGE_CLEANUP]", cleanupError);
         }
@@ -458,7 +472,7 @@ export async function createProduct(
       ];
       if (allPermanentImageUrls.length) {
         try {
-          await del(allPermanentImageUrls);
+          await deleteStoredImageUrls(allPermanentImageUrls);
         } catch (cleanupError) {
           console.error("[PRODUCT_IMAGE_ROLLBACK_CLEANUP]", cleanupError);
         }
@@ -511,10 +525,9 @@ async function prepareEditedProductImages(
       const sourceUrl = new URL(image.url);
       const pathname = decodeURIComponent(sourceUrl.pathname).replace(/^\/+/, "");
       const filename = pathname.split("/").pop() || "image.webp";
-      const copied = await copy(
+      const copied = await copyProductImage(
         image.url,
         "products/" + userId + "/" + productId + "/" + filename,
-        { access: "public", addRandomSuffix: true },
       );
 
       finalImages.push({
@@ -530,7 +543,7 @@ async function prepareEditedProductImages(
   } catch (error) {
     if (newPermanentUrls.length) {
       try {
-        await del(newPermanentUrls);
+        await deleteStoredImageUrls(newPermanentUrls);
       } catch (cleanupError) {
         console.error("[PRODUCT_EDIT_IMAGE_ROLLBACK]", cleanupError);
       }
@@ -711,15 +724,29 @@ export async function updateProduct(
       userId,
       product._id.toString(),
     );
-    promotedImageUrls = preparedImages.newPermanentUrls;
+    promotedImageUrls.push(...preparedImages.newPermanentUrls);
 
+    // Track every previously stored image, including images belonging to
+    // variants that are edited or removed.
     const previousImageUrls: string[] = [];
     for (const image of currentImages as ProductImageData[]) {
       previousImageUrls.push(image.url);
     }
+    for (const oldVariant of activeVariants) {
+      for (const image of (oldVariant.images ?? []) as ProductImageData[]) {
+        if (image?.url) previousImageUrls.push(image.url);
+      }
+    }
+
+    // Keep product and variant images that remain referenced after the update.
     const retainedImageUrls = new Set<string>();
     for (const image of preparedImages.images as ProductImageData[]) {
       retainedImageUrls.add(image.url);
+    }
+    for (const prepared of preparedVariantImages.values()) {
+      for (const image of prepared.images as ProductImageData[]) {
+        retainedImageUrls.add(image.url);
+      }
     }
 
     product.set({
@@ -796,7 +823,7 @@ export async function updateProduct(
     const allVariantPendingUrls = Array.from(preparedVariantImages.values()).flatMap((item) => item.pendingUrls);
     if (allVariantPendingUrls.length) {
       try {
-        await del(allVariantPendingUrls);
+        await deleteStoredImageUrls(allVariantPendingUrls);
       } catch (cleanupError) {
         console.error("[PRODUCT_EDIT_VARIANT_PENDING_IMAGE_CLEANUP]", cleanupError);
       }
@@ -804,7 +831,7 @@ export async function updateProduct(
 
     if (preparedImages.pendingUrls.length) {
       try {
-        await del(preparedImages.pendingUrls);
+        await deleteStoredImageUrls(preparedImages.pendingUrls);
       } catch (cleanupError) {
         console.error("[PRODUCT_EDIT_PENDING_IMAGE_CLEANUP]", cleanupError);
       }
@@ -816,7 +843,7 @@ export async function updateProduct(
     }
     if (obsoleteImages.length) {
       try {
-        await del(obsoleteImages);
+        await deleteStoredImageUrls(obsoleteImages);
       } catch (cleanupError) {
         console.error("[PRODUCT_EDIT_OBSOLETE_IMAGE_CLEANUP]", cleanupError);
       }
@@ -836,7 +863,7 @@ export async function updateProduct(
   } catch (error) {
     if (!productSaved && promotedImageUrls.length) {
       try {
-        await del(promotedImageUrls);
+        await deleteStoredImageUrls(promotedImageUrls);
       } catch (cleanupError) {
         console.error("[PRODUCT_EDIT_IMAGE_CLEANUP]", cleanupError);
       }
