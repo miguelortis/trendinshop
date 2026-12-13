@@ -30,6 +30,36 @@ function matches(value: string, query: string) {
   const haystack = normalize(value);
   return !terms.length || terms.every((term) => haystack.includes(term));
 }
+const facetValueCollator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+
+function parseAgeValue(value: string): { startMonths: number; endMonths: number } | null {
+  const match = value.trim().match(/^(\d+(?:[.,]\d+)?)\s*(?:[-–]\s*(\d+(?:[.,]\d+)?))?\s*(mes(?:es)?|m|años?|years?|yrs?|y)$/i);
+  if (!match) return null;
+
+  const unit = match[3].toLocaleLowerCase("es");
+  const multiplier = unit === "m" || unit.startsWith("mes") ? 1 : 12;
+  const start = Number(match[1].replace(",", "."));
+  const end = Number((match[2] ?? match[1]).replace(",", "."));
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+
+  return {
+    startMonths: start * multiplier,
+    endMonths: end * multiplier,
+  };
+}
+
+function compareFacetValues(a: string, b: string) {
+  const ageA = parseAgeValue(a);
+  const ageB = parseAgeValue(b);
+
+  if (ageA && ageB) {
+    return ageA.startMonths - ageB.startMonths || ageA.endMonths - ageB.endMonths
+      || facetValueCollator.compare(a, b);
+  }
+
+  return facetValueCollator.compare(a, b);
+}
+
 function money(value: number) {
   return new Intl.NumberFormat("es-ES", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(value);
 }
@@ -147,8 +177,10 @@ export function PublicCatalogFilters({ resellerId, products, combos, initialFilt
         map.set(name, counts);
       });
     });
-    return [...map].map(([name, values]) => ({ name, values: [...values].sort(([a], [b]) => a.localeCompare(b, "es")) }))
-      .sort((a, b) => a.name.localeCompare(b.name, "es"));
+    return [...map].map(([name, values]) => ({
+      name,
+      values: [...values].sort(([a], [b]) => compareFacetValues(a, b)),
+    })).sort((a, b) => a.name.localeCompare(b.name, "es"));
   }, [facetItems, filters.option]);
 
   const filtered = useMemo(() => {
